@@ -77,6 +77,9 @@ public sealed class WebDavFileSystem : IFileSystem
         /// <summary>True while this cache file is registered as pinned in <see cref="CacheLimiter"/>.</summary>
         public bool PinActive;
 
+        /// <summary>Last time a handle was opened on this node (used to prune long-idle state objects).</summary>
+        public long LastUsedTicks;
+
         public NodeState(string remotePath, bool isDirectory, string cachePath)
         {
             RemotePath = remotePath;
@@ -210,6 +213,7 @@ public sealed class WebDavFileSystem : IFileSystem
                 Dirty = true,
                 CreatedHere = true,
                 Size = 0,
+                LastUsedTicks = Environment.TickCount64,
             };
             Directory.CreateDirectory(_cacheFilesDir);
             await using (new FileStream(state.CachePath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
@@ -287,6 +291,7 @@ public sealed class WebDavFileSystem : IFileSystem
                 }
             }
 
+            state.LastUsedTicks = Environment.TickCount64;
             AddHandle(state);
             info.Context = state;
             info.IsDirectory = state.IsDirectory;
@@ -310,7 +315,7 @@ public sealed class WebDavFileSystem : IFileSystem
             try
             {
                 Directory.CreateDirectory(_cacheFilesDir);
-                await using (var fs = new FileStream(state.CachePath, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 81920, useAsync: true))
+                await using (var fs = new FileStream(state.CachePath, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true))
                 {
                     await fs.FlushAsync(ct).ConfigureAwait(false);
                 }
@@ -347,7 +352,7 @@ public sealed class WebDavFileSystem : IFileSystem
             try
             {
                 await EnsureReadyLockedAsync(state, ct).ConfigureAwait(false);
-                await using var fs = new FileStream(state.CachePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, FileOptions.Asynchronous | FileOptions.RandomAccess);
+                await using var fs = new FileStream(state.CachePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous | FileOptions.RandomAccess);
                 if (offset >= (ulong)fs.Length)
                     return ReadResult.EndOfFile();
                 fs.Seek((long)offset, SeekOrigin.Begin);
@@ -389,7 +394,7 @@ public sealed class WebDavFileSystem : IFileSystem
                     await EnsureReadyLockedAsync(state, ct).ConfigureAwait(false);
 
                 Directory.CreateDirectory(_cacheFilesDir);
-                await using var fs = new FileStream(state.CachePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 81920, FileOptions.Asynchronous);
+                await using var fs = new FileStream(state.CachePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
                 long writeOffset = writeToEndOfFile ? fs.Length : (long)offset;
                 int writeLength = buffer.Length;
 
@@ -509,7 +514,7 @@ public sealed class WebDavFileSystem : IFileSystem
                 if (!state.Ready && newSize > 0 && !state.CreatedHere)
                     await EnsureReadyLockedAsync(state, ct).ConfigureAwait(false);
                 Directory.CreateDirectory(_cacheFilesDir);
-                await using (var fs = new FileStream(state.CachePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 81920, useAsync: true))
+                await using (var fs = new FileStream(state.CachePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true))
                 {
                     fs.SetLength((long)newSize);
                     await fs.FlushAsync(ct).ConfigureAwait(false);
@@ -655,7 +660,12 @@ public sealed class WebDavFileSystem : IFileSystem
     public void Close(FileOperationInfo info)
     {
         if (info.Context is NodeState state)
+        {
+            state.LastUsedTicks = Environment.TickCount64;
             ReleaseHandle(state);
+            if (!state.IsDirectory) PruneIdleStates();
+            HandleActivityMonitor.NotifyClosed();
+        }
         info.Context = null;
     }
 
@@ -807,6 +817,32 @@ public sealed class WebDavFileSystem : IFileSystem
             if (state.HandleCount > 0) state.HandleCount--;
         }
         UpdatePin(state);
+    }
+
+    /// <summary>
+    /// Bounds per-file bookkeeping: when more than 1024 file states are known, drop the
+    /// least-recently-used closed/clean ones (cache files on disk are kept; the next open simply
+    /// revalidates/redownloads). Prevents memory growing without bound when browsing huge trees.
+    /// </summary>
+    private void PruneIdleStates()
+    {
+        const int maxStates = 1024;
+        lock (_dictLock)
+        {
+            if (_states.Count <= maxStates) return;
+            int removeCount = _states.Count - maxStates;
+            var idle = _states
+                .Where(kv => kv.Key != "\\" && !kv.Value.IsDirectory && kv.Value.HandleCount == 0 &&
+                             !kv.Value.Dirty && !kv.Value.CreatedHere && !kv.Value.Deleted)
+                .OrderBy(kv => kv.Value.LastUsedTicks)
+                .ToList();
+            foreach (var kv in idle)
+            {
+                if (removeCount-- <= 0) break;
+                if (_states.TryGetValue(kv.Key, out var current) && ReferenceEquals(current, kv.Value))
+                    _states.Remove(kv.Key);
+            }
+        }
     }
 
     private void RefreshLocalSize(NodeState state)

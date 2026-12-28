@@ -382,7 +382,7 @@ else
                                     {
                                         <div class="mt-4 flex items-center gap-2 rounded-lg border border-border bg-muted px-3 py-2">
                                             <Icon Document="@LucideIcons.Clock" Size="14px" />
-                                            <text class="text-xs text-muted-foreground">上次运行时处于挂载状态：开启开机自启动后，下次登录 Windows 会自动恢复挂载；当前也可以手动点击“挂载”。</text>
+                                            <text class="text-xs text-muted-foreground">上次运行时处于挂载状态：每次启动 CloudDock 时都会自动挂载；本次若未挂载成功，可手动点击右侧按钮重试。</text>
                                         </div>
                                     }
                                 </div>
@@ -438,13 +438,13 @@ else
                     <Card Class="shrink-0">
                         <CardHeader>
                             <CardTitle>启动与托盘</CardTitle>
-                            <CardDescription>开机自启动使用静默启动：登录 Windows 后自动在后台运行，不弹出主窗口，并恢复上次处于挂载状态的磁盘。</CardDescription>
+                            <CardDescription>开机自启动使用静默启动：登录系统后自动在后台运行，不弹出主窗口；上次处于挂载状态的磁盘会在任何方式启动 CloudDock 时自动恢复。</CardDescription>
                         </CardHeader>
                         <CardContent Class="flex flex-col gap-4">
                             <div class="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
                                 <div class="flex min-w-0 flex-col gap-1">
-                                    <Label For="auto-start">开机自启动（静默启动 + 自动恢复挂载）</Label>
-                                    <text class="text-sm text-muted-foreground">登录系统后以 --silent 参数静默启动 CloudDock。在 Windows 上，如果某个磁盘在退出/关机前处于挂载状态，启动时会自动重新挂载它；曾经手动卸载的磁盘不会自动挂载。</text>
+                                    <Label For="auto-start">开机自启动（静默启动）</Label>
+                                    <text class="text-sm text-muted-foreground">登录系统后以 --silent 参数静默启动 CloudDock。自动恢复挂载不依赖开机自启动：只要上次退出前处于挂载状态，无论开机自启还是手动启动 CloudDock，启动时都会自动重新挂载；曾经手动卸载的磁盘不会自动挂载。</text>
                                     @if (!AutoStartSupported)
                                     {
                                         <text class="text-xs text-destructive">当前平台不支持开机自启动。</text>
@@ -584,6 +584,92 @@ else
                                 <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="OpenOnboarding">
                                     <Icon Document="@LucideIcons.Sparkles" Size="14px" /> 运行环境引导
                                 </Button>
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card Class="shrink-0">
+                        <CardHeader>
+                            <div class="flex items-center gap-3">
+                                <img src="@LogoPath" alt="CloudDock 图标" width="40" height="40" class="h-10 w-10 rounded-xl" />
+                                <div class="flex flex-col gap-1">
+                                    <CardTitle>关于 CloudDock</CardTitle>
+                                    <CardDescription>WebDAV 本地磁盘客户端 · MIT License</CardDescription>
+                                </div>
+                            </div>
+                        </CardHeader>
+                        <CardContent Class="flex flex-col gap-3">
+                            <div class="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border p-3">
+                                <div class="flex min-w-0 flex-1 flex-col gap-1">
+                                    <text class="text-sm font-medium text-foreground">版本信息</text>
+                                    <text class="text-xs text-muted-foreground">当前版本 v@(AppPathsVersion)</text>
+                                    @if (UpdateStatusText.Length > 0)
+                                    {
+                                        <text class="@UpdateStatusClass">@UpdateStatusText</text>
+                                    }
+                                </div>
+                                <div class="flex shrink-0 items-center gap-2">
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@UpdateChecking" @onclick="OnCheckForUpdates">
+                                        <Icon Document="@LucideIcons.RefreshCw" Size="14px" /> @(UpdateChecking ? "检查中…" : "检查更新")
+                                    </Button>
+                                </div>
+                            </div>
+
+                            @if (AvailableUpdate.HasUpdate)
+                            {
+                                <div class="flex flex-col gap-3 rounded-lg border border-border bg-muted p-3">
+                                    <div class="flex flex-wrap items-start justify-between gap-3">
+                                        <div class="flex min-w-0 flex-1 flex-col gap-1">
+                                            <text class="text-sm font-medium text-foreground">发现新版本 v@(AvailableUpdate.LatestVersion)</text>
+                                            <text class="text-xs text-muted-foreground">@UpdateReleaseMeta</text>
+                                        </div>
+                                        <div class="flex shrink-0 flex-wrap items-center gap-2">
+                                            @if (AvailableUpdate.CanAutoInstall)
+                                            {
+                                                <Button Size="ButtonSize.Sm" Disabled="@UpdateDownloading" @onclick="OnInstallUpdate">
+                                                    <Icon Document="@LucideIcons.Download" Size="14px" /> @UpdateInstallButtonText
+                                                </Button>
+                                            }
+                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@UpdateDownloading" @onclick="OnOpenReleasePage">
+                                                <Icon Document="@LucideIcons.ExternalLink" Size="14px" /> 打开发布页
+                                            </Button>
+                                        </div>
+                                    </div>
+                                    @if (UpdateDownloading)
+                                    {
+                                        <Progress Value="@UpdateProgress" Max="100" />
+                                    }
+                                    @if (UpdateNotesPreview.Length > 0)
+                                    {
+                                        <div class="w-full min-w-0 rounded-md border border-border bg-background px-3 py-2">
+                                            <text class="block text-left text-xs break-all text-muted-foreground">@UpdateNotesPreview</text>
+                                        </div>
+                                    }
+                                </div>
+                            }
+
+                            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                                <div class="flex min-w-0 flex-1 flex-col gap-1">
+                                    <text class="text-sm font-medium text-foreground">开发者</text>
+                                    <text class="text-xs text-muted-foreground">@UpdateService.DeveloperName</text>
+                                </div>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="OnOpenDeveloperPage">
+                                    <Icon Document="@LucideIcons.User" Size="14px" /> GitHub 主页
+                                </Button>
+                            </div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                                <div class="flex min-w-0 flex-1 flex-col gap-1">
+                                    <text class="text-sm font-medium text-foreground">GitHub 官网</text>
+                                    <text class="text-xs text-muted-foreground">@UpdateService.GitHubUrl</text>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="OnOpenGitHubPage">
+                                        <Icon Document="@LucideIcons.Globe" Size="14px" /> 打开仓库
+                                    </Button>
+                                    <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" @onclick="OnOpenReleasesPage">
+                                        <Icon Document="@LucideIcons.Tag" Size="14px" /> 发布页
+                                    </Button>
+                                </div>
                             </div>
                         </CardContent>
                     </Card>
@@ -810,6 +896,15 @@ else
     [State] string _settingsCachePath = string.Empty;
     [State] string _settingsCacheLimit = "5";
     [State] string _settingsCacheLimitUnit = "GB";
+
+    // ── 关于 / 检查更新 ──
+    [State] bool _updateChecking;
+    [State] bool _updateDownloading;
+    [State] double _updateProgress;
+    [State] string _updateStatusText = string.Empty;
+    [State] bool _updateIsError;
+    [State] UpdateInfo _availableUpdate = UpdateInfo.None;
+    [State] string _updateNotesPreview = string.Empty;
     [State] bool _settingsAutoStart;
     [State] bool _settingsTray = true;
     [State] bool _savingSettings;
@@ -918,6 +1013,26 @@ else
     bool CanBrowseFolders => Platform.Files.IsSupported;
     bool UsingSoftwareDataDirectory => CloudDock.Core.AppPaths.UsesSoftwareDirectoryFallback;
     bool IsRestrictedEnvironment => CloudDock.Core.AppPaths.IsShellLaunchLikelyBlocked;
+
+    // 关于 / 更新
+    string UpdateStatusClass => UpdateIsError ? "text-xs text-destructive" : "text-xs text-muted-foreground";
+    string UpdateInstallButtonText => UpdateDownloading ? $"下载中 {UpdateProgress:0}%" : "下载并安装更新";
+    string UpdateReleaseMeta
+    {
+        get
+        {
+            var info = AvailableUpdate;
+            if (!info.HasUpdate) return string.Empty;
+            var parts = new List<string>();
+            if (info.ReleaseName.Length > 0 && !string.Equals(info.ReleaseName, info.TagName, StringComparison.OrdinalIgnoreCase))
+                parts.Add(info.ReleaseName);
+            if (info.AssetKind != UpdateAssetKind.None)
+                parts.Add($"更新包：{info.AssetName}" + (info.AssetSize > 0 ? $"（{Format.Bytes(info.AssetSize)}）" : string.Empty));
+            else
+                parts.Add("该 Release 没有适用于当前系统的自动安装包，请点击“打开发布页”手动下载。");
+            return string.Join(" · ", parts);
+        }
+    }
     string BackendText => BackendName switch
     {
         "WinFsp" => "Windows 使用 WinFsp 提供本地盘符挂载，WebDAV 请求与本地缓存由 CloudDock 直接处理。",
@@ -1013,7 +1128,7 @@ else
             if (ConfirmKind == "exit-app")
             {
                 if (MountedCount > 0)
-                    return $"将卸载当前已挂载的 {MountedCount} 个磁盘并停止后台静默运行。已保存的挂载状态会保留：如果开启了开机自启动，下次登录 Windows 时会自动重新挂载它们。";
+                    return $"将卸载当前已挂载的 {MountedCount} 个磁盘并停止后台静默运行。已保存的挂载状态会保留：下次启动 CloudDock 时会自动重新挂载它们（不依赖开机自启动）。";
                 return "将停止后台静默运行并关闭 CloudDock。如果开启了开机自启动，下次登录 Windows 时会自动启动。";
             }
             return string.Empty;
@@ -1698,6 +1813,102 @@ else
         catch (Exception ex)
         {
             _toasts.Error("无法打开缓存目录", ex.Message);
+        }
+    }
+
+    // ───────────── 关于 / 检查更新 ─────────────
+
+    void OnCheckForUpdates() => _ = CheckForUpdatesAsync();
+    void OnInstallUpdate() => _ = InstallUpdateAsync();
+    void OnOpenReleasePage() => _ = OpenUrlSafelyAsync(AvailableUpdate.HasUpdate && AvailableUpdate.ReleaseUrl.Length > 0 ? AvailableUpdate.ReleaseUrl : UpdateService.ReleasesUrl);
+    void OnOpenReleasesPage() => _ = OpenUrlSafelyAsync(UpdateService.ReleasesUrl);
+    void OnOpenGitHubPage() => _ = OpenUrlSafelyAsync(UpdateService.GitHubUrl);
+    void OnOpenDeveloperPage() => _ = OpenUrlSafelyAsync(UpdateService.DeveloperUrl);
+
+    async Task CheckForUpdatesAsync()
+    {
+        if (_updateChecking) return;
+        UpdateChecking = true;
+        UpdateIsError = false;
+        UpdateStatusText = "正在检查 GitHub Releases…";
+        AvailableUpdate = UpdateInfo.None;
+        UpdateNotesPreview = string.Empty;
+        try
+        {
+            var info = await UpdateService.CheckForUpdatesAsync(AppPathsVersion);
+            AvailableUpdate = info;
+            UpdateStatusText = string.IsNullOrEmpty(info.Message) ? (info.HasUpdate ? "发现新版本。" : "当前已是最新版本。") : info.Message;
+            UpdateIsError = !info.CheckSucceeded;
+            if (info.HasUpdate)
+                UpdateNotesPreview = BuildNotesPreview(info.ReleaseNotes);
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText = "检查更新失败：" + ex.Message;
+            UpdateIsError = true;
+        }
+        UpdateChecking = false;
+    }
+
+    static string BuildNotesPreview(string notes)
+    {
+        string text = (notes ?? string.Empty).Replace("\r\n", "\n").Trim();
+        if (text.Length == 0) return "该版本没有填写更新说明。";
+        const int max = 800;
+        return text.Length > max ? text[..max] + "…" : text;
+    }
+
+    async Task InstallUpdateAsync()
+    {
+        var c = _controller;
+        var info = _availableUpdate;
+        if (c is null || _updateDownloading || !info.HasUpdate || !info.CanAutoInstall) return;
+
+        UpdateDownloading = true;
+        UpdateProgress = 0;
+        UpdateIsError = false;
+        UpdateStatusText = "正在下载更新包…";
+        UpdateNotesPreview = BuildNotesPreview(info.ReleaseNotes);
+        try
+        {
+            var progress = new Progress<double>(p => UpdateProgress = p);
+            var result = await UpdateService.DownloadAndPrepareAsync(info, progress);
+            if (!result.Success || !result.LauncherStarted)
+            {
+                UpdateDownloading = false;
+                UpdateStatusText = result.Message;
+                UpdateIsError = true;
+                _toasts.Error("更新失败", result.Message);
+                return;
+            }
+
+            UpdateProgress = 100;
+            UpdateDownloading = false;
+            UpdateStatusText = result.Message;
+            UpdateIsError = false;
+            _toasts.Info("正在安装更新", "CloudDock 即将退出并自动安装更新，完成后会自动重新启动。");
+            await Task.Delay(900);
+            c.ExitApplication();
+        }
+        catch (Exception ex)
+        {
+            UpdateDownloading = false;
+            UpdateStatusText = "更新失败：" + ex.Message;
+            UpdateIsError = true;
+            _toasts.Error("更新失败", ex.Message);
+        }
+    }
+
+    async Task OpenUrlSafelyAsync(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        try
+        {
+            await WithSafeShellDirectoryAsync(() => Platform.Launcher.LaunchUriAsync(new Uri(url)));
+        }
+        catch (Exception ex)
+        {
+            _toasts.Error("无法打开链接", ex.Message);
         }
     }
 

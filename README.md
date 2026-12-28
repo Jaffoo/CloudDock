@@ -53,8 +53,8 @@ CloudDock 是一个使用纯 C# 与 **AwAUI 0.3**（`AwAUI.Desktop.App` + `AwAUI
   - **缓存大小上限**：默认 **5 GB**，单位可选 `GB` / `TB` / `PB`（默认 `GB`，留空恢复默认 5 GB）。所有磁盘缓存合计超过上限时，自动按最近使用时间从旧到新删除缓存文件，正在打开或尚未上传的文件不会被清理。
   - 打开文件时按需下载并缓存；写入先落到本地缓存，在刷新或关闭文件时通过 `PUT` 上传到 WebDAV。
 - **开机自启动（静默启动）**：通过 AwAUI 统一 `Platform.AutoStart` 写入系统自启动项（Windows 为 `HKCU\...\Run` 并带 `--silent`；macOS 为 LaunchAgent；Linux 为 XDG autostart）。
-  - **Windows 启动自动恢复挂载**：开启开机自启动后，Windows 登录时 CloudDock 以 `--silent` 静默启动，并自动重新挂载上次处于挂载状态的磁盘（`webdav[i].mounted == true`）。手动卸载会清除该标记；直接退出/关机不会清除，下次登录仍会恢复。自动挂载失败会重试 3 次（间隔 3 秒），失败原因显示在磁盘卡片上。
-  - 手动正常启动（不带 `--silent`）只显示主界面，不会自动挂载。
+  - **启动自动恢复挂载**：**每次启动 CloudDock**（开机自启动、手动双击、命令行或 `--silent` 启动）都会检查 `webdav[i].mounted`，并自动重新挂载上次处于挂载状态的磁盘，不依赖开机自启动或重启系统。手动点击“卸载”会清除该标记；直接退出/关机不会清除，下次启动仍会恢复。自动挂载失败会重试 3 次（间隔 3 秒），失败原因显示在磁盘卡片上，可手动点击“重新挂载”。
+  - 开机自启动只是让 CloudDock 在登录系统时以 `--silent` 自动静默启动；自动恢复挂载与它相互独立。
 - **系统托盘**：可启用 / 禁用。
   - 启用：关闭主窗口最小化到托盘，托盘菜单可“显示主窗口 / 退出 CloudDock”。
   - 禁用：不显示托盘图标，但**不影响已挂载的磁盘**；关闭主窗口只隐藏界面，程序继续在后台静默运行并保持挂载。再次运行 `CloudDock.exe`（单实例转发）可重新打开窗口；需要彻底退出时在“设置 → 启动与托盘 → 退出程序”中操作。
@@ -63,6 +63,7 @@ CloudDock 是一个使用纯 C# 与 **AwAUI 0.3**（`AwAUI.Desktop.App` + `AwAUI
   - Linux：检查 `mount.davfs`，按发行版给出 `apt / dnf / pacman / zypper` 命令，并可通过 `pkexec` 自动安装。
   - macOS：原生支持，直接跳过。
 - **管理员模式盘符同步**：以管理员身份挂载成功后，通过隐藏辅助进程把盘符同步到普通桌面用户会话，普通权限的“此电脑”也能看到盘符。
+- **关于与检查更新**：设置页最下方新增“关于 CloudDock”栏目，展示版本信息、开发者（Jaffoo）与 GitHub 仓库地址；“检查更新”按钮从 GitHub Releases（`Jaffoo/CloudDock`）读取最新正式版本，发现新版本后可一键下载并自动安装更新（Windows：优先 `setup` 安装包静默安装，其次 `portableZip` 解压覆盖，最后单 exe 替换；更新辅助脚本会等待 CloudDock 退出后应用更新并自动重新启动）。
 
 ---
 
@@ -101,7 +102,7 @@ CloudDock 是一个使用纯 C# 与 **AwAUI 0.3**（`AwAUI.Desktop.App` + `AwAUI
 1. 在磁盘卡片上点击 **挂载**。
 2. 挂载成功后卡片变为“已挂载”，显示 `已挂载到 Z:`、容量、已用/可用空间进度条，以及“在文件管理器中打开”。
 3. 打开“此电脑”（Windows）即可看到并像本地盘一样使用；若“此电脑”早就开着，按 `F5` 刷新一下。
-4. 点击 **卸载** 即可卸载。卸载后才会清除该磁盘的“上次挂载状态”，下次开机自启动不会自动恢复它。
+4. 点击 **卸载** 即可卸载。卸载后才会清除该磁盘的“上次挂载状态”，下次以任何方式启动 CloudDock 都不会自动恢复它。
 
 ### 5. 修改、删除与缓存清理
 
@@ -116,7 +117,7 @@ CloudDock 是一个使用纯 C# 与 **AwAUI 0.3**（`AwAUI.Desktop.App` + `AwAUI
 
 - **缓存根目录**：默认 `%LOCALAPPDATA%\CloudDock\Cache`，可输入绝对路径或点“浏览…”选择；“恢复默认”清空输入；留空保存即恢复默认。每个盘实际使用 `{缓存根目录}/{盘名称}`。
 - **缓存大小上限**：默认 `5 GB`，单位 `GB` / `TB` / `PB`；留空恢复默认 5 GB。超过上限时自动清理最久未使用的缓存文件。
-- **开机自启动（静默启动 + 自动恢复挂载）**：开启后登录系统以 `--silent` 启动，不显示主窗口；Windows 下自动重新挂载上次处于挂载状态的磁盘。
+- **开机自启动（静默启动）**：开启后登录系统以 `--silent` 启动，不显示主窗口。上次处于挂载状态的磁盘在**任何方式启动 CloudDock 时**都会自动恢复挂载（与是否开启自启动无关）。
 - **启用系统托盘**：控制是否显示托盘图标；关闭托盘不影响已挂载磁盘，关闭主窗口只会隐藏界面到后台。
 - **退出程序**：卸载全部已挂载磁盘并彻底结束后台进程（仅关闭窗口不会退出有挂载的进程）。
 - **运行环境**：查看 WinFsp / davfs2 状态并重新检测、打开安装引导。
@@ -124,9 +125,32 @@ CloudDock 是一个使用纯 C# 与 **AwAUI 0.3**（`AwAUI.Desktop.App` + `AwAUI
 
 ### 7. 开机自启动与后台行为
 
-- 开启自启动并挂载过磁盘后：**退出/关机不会清除挂载标记**；下次 Windows 登录时 CloudDock 静默启动并自动恢复挂载。
+- 挂载过磁盘后：**直接退出/关机不会清除挂载标记**；下次无论开机自启动还是手动启动 CloudDock，都会自动恢复挂载（开机自启动只决定“登录时是否静默启动”，不决定是否恢复挂载）。
 - 如果希望某磁盘下次**不要**自动挂载：先手动点击该盘的“卸载”，再退出。
 - 托盘禁用时：关闭主窗口 = 隐藏到后台，挂载保持不变；再次双击 `CloudDock.exe` 会唤出已运行的实例窗口（单实例）。要彻底退出，重新打开窗口后在设置里点“退出程序”。
+
+### 8. 关于与检查更新
+
+设置页最下方“关于 CloudDock”包含：
+
+- **版本信息**：显示当前版本（`Core/AppPaths.cs` 的 `AppVersion`），旁边是 **检查更新** 按钮。
+- **开发者**：Jaffoo（按钮打开 GitHub 主页）。
+- **GitHub 官网**：`https://github.com/Jaffoo/CloudDock`（“打开仓库”/“发布页”按钮）。
+
+**检查更新流程**：
+
+1. 点击 **检查更新**，请求 `https://api.github.com/repos/Jaffoo/CloudDock/releases/latest`。
+2. 比较 `tag_name`（支持 `v1.2.3` 或 `1.2.3` 格式）与当前版本：
+   - 已是最新：显示“当前已是最新版本”。
+   - 有更新的正式版本（`prerelease` / `draft` 会跳过）：显示新版本号、更新说明（最多预览 800 字）和选中的更新包。
+   - 尚无 Release、网络失败或触发 GitHub 未登录频率限制（HTTP 403/429）时，会显示原因并可直接点“打开发布页”手动下载。
+3. 点击 **下载并安装更新**（仅在找到适用于当前 Windows 架构的资产时显示）：
+   - 下载到 `%TEMP%\CloudDockUpdate\{版本}\`，显示下载进度。
+   - 根据资产类型准备安装：`setup`/`installer` 的 `.exe`（Inno Setup 静默参数）或 `.msi` 静默安装；`portable` `.zip` 解压后 `robocopy` 同步到程序目录（保留 `config.json`、`clouddock.log` 与 `Cache`）；单个 exe 直接替换。
+   - 启动 `cmd` 辅助脚本，等待当前 CloudDock 进程退出（最多约 40 秒）后执行安装/替换，并自动重新启动 `CloudDock.exe`；CloudDock 随即卸载已挂载磁盘并退出。
+   - 若 Release 没有匹配的自动安装包（或非 Windows 系统），按钮会变为提示，请使用“打开发布页”手动下载。
+
+> 发布新版本时建议：tag 使用 `vX.Y.Z`，Release 资产名包含 `win-x64` / `win-arm64` 与 `setup`（安装包）或 `portable`（zip）等标识，CloudDock 会按“安装包 > 便携 zip > 单 exe”和当前 CPU 架构自动选择。
 
 ---
 
@@ -159,6 +183,9 @@ CloudDock 的目标是“像本地盘一样顺手”，但 WebDAV 是网络文�
 - **UI 渲染**：Shadcn + Tailwind v4 静态类名，`[State]` 细粒度响应式更新；`@foreach` 均带稳定 `@key`；枚举/页面切换只重建受影响子树。
 - **空闲 / 后台内存回收**：窗口隐藏到托盘（或关闭窗口但仍在后台保持挂载）约 6 秒后、以及静默启动完成自动挂载约 6–10 秒后，自动执行一次回收：`UIHost.TrimMemory(aggressive: true)` 释放渲染/图层/字形/图像缓存与文字引擎缓存 → 两次压缩 GC（含终结器回收）→ `SetProcessWorkingSetSize(-1, -1)` 把空闲工作集归还系统。再次显示窗口时会取消待执行的回收并正常重建缓存。实测 Debug 构建（含 DevTools）隐藏后工作集从约 150 MB 降到约 10 MB，重新打开后约 23 MB；AOT 发布版基线更低，实际数值取决于显卡驱动与系统字体。
 - **渲染缓存预算收紧**：通过 `UseRenderCacheOptions` 将 GPU 图像 / 图层缓存各限制为 8 MB（合计 24 MB 上限）、字形缓存 4 MB（默认 8 MB）、光栅图像缓存 8 MB、渐变缓存 2 MB、光栅化后台线程 2 个。CloudDock 界面以文字和卡片为主，无需默认的大缓存预算，长时间使用也不会无限制增长。
+- **文件 I/O 轻量缓冲**：`ReadFile` / `WriteFile` / 覆盖 / 截断 / 上传 / 下载不再为每次调用创建 80 KB 缓冲的 `FileStream`，改为 4 KB 文件缓冲 + 16 KB 流式拷贝缓冲。大文件按 64 KB 分块读取时每次回调只分配很小的 gen0 对象，避免大块缓冲快速晋升到高代、导致打开文件越多内存越高且关闭后不回落。
+- **每文件状态对象有界**：`WebDavFileSystem` 为每个打开的远端文件保存轻量 `NodeState`。当已知的不同文件状态超过 1024 个时，会移除最久未用、已关闭、无脏数据的状态对象（磁盘缓存文件仍保留并由 LRU 上限管理；再次打开时重新校验/下载），避免浏览大量文件时托管对象无限增长。
+- **文件关闭后的空闲回收**：所有挂载盘文件句柄关闭约 4 秒后（`HandleActivityMonitor`），即使主窗口仍然可见，也会执行压缩 GC、归还空闲工作集，并在 UI 线程温和清理渲染缓存；与隐藏到后台/托盘的激进回收互补。
 - **Release / AOT 运行时内存配置**：关闭后台并发 GC（`ConcurrentGarbageCollection=false`）、服务器 GC 与 VM 保留（`RetainVMGarbageCollection=false`），关闭调试器支持、`System.Diagnostics.Metrics` 与 HTTP Activity 传播，并启用 `UseSystemResourceKeys` 精简资源；小工具类应用可因此减少 GC 线程 / 段与运行时附属结构的内存占用。
 - **无反射、无动态加载**：配置 JSON 使用 System.Text.Json 源生成上下文；图标与 UI 全部编译期生成，兼容 NativeAOT 裁剪；Release 构建不包含 DevTools 与调试测试钩子。
 - **图标解码**：窗口（256 px）与托盘（64 px）图标直接从嵌入 ICO 的对应尺寸帧解码，启动时无需缩放整个 1024 图。
@@ -219,7 +246,7 @@ CloudDock 的目标是“像本地盘一样顺手”，但 WebDAV 是网络文�
 | `webdav[].url` | WebDAV 根地址（`http://` 或 `https://`）。 |
 | `webdav[].username` / `password` | Basic 认证凭据，可留空表示匿名访问；建议使用 HTTPS 与应用专用密码。 |
 | `webdav[].sizeBytes` | 手动容量（字节）；`null` 表示自动（WebDAV 配额 → 默认 1 TiB）。 |
-| `webdav[].mounted` | 上次运行时的挂载状态；仅用于开机自启动时恢复挂载，不影响“保存后不自动挂载”。 |
+| `webdav[].mounted` | 上次运行时的挂载状态；每次启动 CloudDock 时据此自动恢复挂载。新增/修改磁盘保存时不会自动挂载，仍由用户手动点击“挂载”。 |
 
 > 配置采用原子写入（写 `.tmp` 后替换）；文件损坏时会备份为 `config.json.corrupt-时间戳` 并生成全新的默认配置。
 
@@ -270,7 +297,9 @@ CloudDock/
    ├─ UnixMounters.cs         Linux davfs2 / macOS mount_webdav 挂载
    ├─ Mounting.cs             挂载抽象、容量解析、挂载状态服务
    ├─ PrerequisiteService.cs  WinFsp / davfs2 环境检测与安装
-   └─ CacheService.cs         单盘 / 全部缓存统计、清理与 CacheLimiter（LRU + 上限）
+   ├─ CacheService.cs         单盘 / 全部缓存统计、清理与 CacheLimiter（LRU + 上限）
+   ├─ HandleActivityMonitor.cs 文件句柄关闭后的空闲检测（触发内存回收）
+   └─ UpdateService.cs        GitHub Releases 检查更新、资产选择、下载与自动更新辅助脚本
 ```
 
 ### 关键设计
@@ -328,9 +357,9 @@ A：WebDAV 的容量查询（RFC 4331，`quota-used-bytes` / `quota-available-by
 
 A：在受限会话中 `explorer.exe` 被系统拒绝启动。CloudDock 检测到受限环境时不再启动 explorer，而是把路径复制到剪贴板并提示，避免弹出系统错误框。正常桌面环境下会打开资源管理器并选中对应文件/目录。
 
-**Q：开机自启动后，之前的挂载会自动恢复吗？**
+**Q：之前挂载的磁盘，重启或重新打开 CloudDock 后会自动恢复吗？**
 
-A：会。开启开机自启动后，Windows 登录时以 `--silent` 启动并恢复 `mounted == true` 的磁盘；只有手动点击“卸载”才会清除该磁盘的自动恢复标记。
+A：会。只要退出前磁盘处于挂载状态（`mounted == true`），**每次启动 CloudDock**（开机自启动、手动双击、命令行启动都一样）都会自动重新挂载它，不需要重启系统，也不要求开启开机自启动。只有手动点击“卸载”才会清除该磁盘的自动恢复标记；若修改磁盘后保存，不会自动挂载，需要手动点击“挂载”（保存时不再处于挂载状态）。
 
 **Q：禁用托盘后关闭窗口，程序还在运行？**
 

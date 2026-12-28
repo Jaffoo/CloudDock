@@ -32,7 +32,6 @@ public sealed class AppController : IDisposable
     private bool _exiting;
     private bool _disposed;
     private bool _started;
-    private bool _autoStartAtLaunch;
     private CancellationTokenSource? _memoryTrimCts;
     private bool _memoryTrimPosted;
 
@@ -64,6 +63,7 @@ public sealed class AppController : IDisposable
                                     string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
         Mounts = new MountService(MounterFactory.CreateDefault());
         Mounts.Changed += RaiseChanged;
+        HandleActivityMonitor.Idle += OnFileActivityIdle;
         RefreshCachePolicy();
         Current = this;
     }
@@ -98,8 +98,6 @@ public sealed class AppController : IDisposable
         if (_started) return;
         _started = true;
         _lifetime.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        // Capture the configured auto-start intent before the registry is reconciled.
-        _autoStartAtLaunch = Document.Config.AutoStart;
         ApplyTray();
         _ = SyncAutoStartStateAsync();
         _ = AutoMountPreviousDrivesAsync();
@@ -279,17 +277,12 @@ public sealed class AppController : IDisposable
     }
 
     /// <summary>
-    /// Windows logon restore: when auto-start is enabled, re-mount every drive that was mounted when
-    /// CloudDock last ran. Runs silently after the message loop starts (the main window is not required).
-    /// Mount flags are intentionally NOT cleared when the application exits, only on explicit unmount.
+    /// Startup restore: every time CloudDock starts (silent auto-start, manual launch, or any other
+    /// launch), re-mount every drive that was still mounted when CloudDock last ran. Mount flags are
+    /// intentionally NOT cleared when the application exits — only an explicit "卸载" clears them.
     /// </summary>
     private async Task AutoMountPreviousDrivesAsync()
     {
-        // Only the silent launch (registered auto-start passes --silent) restores mounts; a manual
-        // launch shows the window and leaves mounting to the user, so explicit exits stay exited.
-        if (!OperatingSystem.IsWindows() || !_autoStartAtLaunch || !SilentStart)
-            return;
-
         List<string> ids;
         lock (_docLock)
             ids = Document.Webdav.Where(d => d.Mounted).Select(d => d.Id).ToList();
@@ -297,8 +290,8 @@ public sealed class AppController : IDisposable
 
         try
         {
-            // Give Explorer / network providers a moment to settle after logon.
-            await Task.Delay(TimeSpan.FromMilliseconds(1500)).ConfigureAwait(true);
+            // Give the shell / network providers a brief moment to settle after startup.
+            await Task.Delay(TimeSpan.FromMilliseconds(1200)).ConfigureAwait(true);
             for (int i = 0; i < ids.Count; i++)
             {
                 if (_exiting) return;
@@ -675,6 +668,39 @@ public sealed class AppController : IDisposable
         try { cts.Cancel(); cts.Dispose(); } catch { }
     }
 
+    /// <summary>
+    /// Raised on a worker thread a few seconds after a burst of mounted file handles has been closed.
+    /// Reclaims managed garbage + working set created while reading/writing files, even if the window
+    /// stays open, and gently trims renderer caches on the UI thread.
+    /// </summary>
+    private void OnFileActivityIdle()
+    {
+        if (_exiting || _disposed) return;
+        try
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("File-idle GC failed: " + ex.Message);
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            try { NativeProcessMemory.TrimWorkingSet(); }
+            catch (Exception ex) { Log.Write("File-idle working set trim failed: " + ex.Message); }
+        }
+        var dispatcher = _lifetime.PlatformBackend?.Dispatcher;
+        if (dispatcher is null) return;
+        dispatcher.Post(() =>
+        {
+            if (_exiting || _window is null || !_window.IsVisible) return;
+            try { _window.Host?.TrimMemory(aggressive: false); }
+            catch (Exception ex) { Log.Write("File-idle soft TrimMemory failed: " + ex.Message); }
+        });
+    }
+
     private void TrimProcessMemoryOnUiThread()
     {
         if (_exiting || _window is null) return;
@@ -704,6 +730,7 @@ public sealed class AppController : IDisposable
         if (_disposed) return;
         _disposed = true;
         _exiting = true;
+        HandleActivityMonitor.Idle -= OnFileActivityIdle;
         CancelMemoryTrim();
         DisposeTray();
         try { Mounts.ShutdownAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); } catch { }

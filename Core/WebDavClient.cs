@@ -373,9 +373,9 @@ public sealed class WebDavClient : IDisposable
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
         await using (var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-        await using (var target = new FileStream(localTempFile, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+        await using (var target = new FileStream(localTempFile, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
         {
-            await source.CopyToAsync(target, 81920, ct).ConfigureAwait(false);
+            await source.CopyToAsync(target, 16384, ct).ConfigureAwait(false);
             await target.FlushAsync(ct).ConfigureAwait(false);
         }
     }
@@ -389,8 +389,8 @@ public sealed class WebDavClient : IDisposable
             uri,
             () =>
             {
-                var fs = new FileStream(localFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, useAsync: true);
-                var sc = new StreamContent(fs, 81920);
+                var fs = new FileStream(localFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
+                var sc = new StreamContent(fs, 16384);
                 sc.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
                 return sc;
             },
