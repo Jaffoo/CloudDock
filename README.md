@@ -157,6 +157,9 @@ CloudDock 的目标是“像本地盘一样顺手”，但 WebDAV 是网络文�
 - **延迟挂载状态 / 失败处理**：挂载在后台任务执行；磁盘列表与统计通过单次状态刷新批量更新。
 - **轻量 WebDAV 客户端**：自实现 HTTP 客户端（`SocketsHttpHandler`、连接池 5 分钟、GZip/Deflate 解压、手动重定向），无额外 WebDAV SDK 依赖，减少启动开销与包体积。
 - **UI 渲染**：Shadcn + Tailwind v4 静态类名，`[State]` 细粒度响应式更新；`@foreach` 均带稳定 `@key`；枚举/页面切换只重建受影响子树。
+- **空闲 / 后台内存回收**：窗口隐藏到托盘（或关闭窗口但仍在后台保持挂载）约 6 秒后、以及静默启动完成自动挂载约 6–10 秒后，自动执行一次回收：`UIHost.TrimMemory(aggressive: true)` 释放渲染/图层/字形/图像缓存与文字引擎缓存 → 两次压缩 GC（含终结器回收）→ `SetProcessWorkingSetSize(-1, -1)` 把空闲工作集归还系统。再次显示窗口时会取消待执行的回收并正常重建缓存。实测 Debug 构建（含 DevTools）隐藏后工作集从约 150 MB 降到约 10 MB，重新打开后约 23 MB；AOT 发布版基线更低，实际数值取决于显卡驱动与系统字体。
+- **渲染缓存预算收紧**：通过 `UseRenderCacheOptions` 将 GPU 图像 / 图层缓存各限制为 8 MB（合计 24 MB 上限）、字形缓存 4 MB（默认 8 MB）、光栅图像缓存 8 MB、渐变缓存 2 MB、光栅化后台线程 2 个。CloudDock 界面以文字和卡片为主，无需默认的大缓存预算，长时间使用也不会无限制增长。
+- **Release / AOT 运行时内存配置**：关闭后台并发 GC（`ConcurrentGarbageCollection=false`）、服务器 GC 与 VM 保留（`RetainVMGarbageCollection=false`），关闭调试器支持、`System.Diagnostics.Metrics` 与 HTTP Activity 传播，并启用 `UseSystemResourceKeys` 精简资源；小工具类应用可因此减少 GC 线程 / 段与运行时附属结构的内存占用。
 - **无反射、无动态加载**：配置 JSON 使用 System.Text.Json 源生成上下文；图标与 UI 全部编译期生成，兼容 NativeAOT 裁剪；Release 构建不包含 DevTools 与调试测试钩子。
 - **图标解码**：窗口（256 px）与托盘（64 px）图标直接从嵌入 ICO 的对应尺寸帧解码，启动时无需缩放整个 1024 图。
 

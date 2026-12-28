@@ -24,3 +24,4 @@ clouddock.log
 Cache/
 *.tmp
 *.download
+/Properties

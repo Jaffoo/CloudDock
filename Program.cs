@@ -28,6 +28,17 @@ public static class Program
         return AwAppBuilder.Create()
             // 注册 shadcn/ui 样式并声明为应用主题（替换默认 Fluent）
             .UseShadcnTheme()
+            // 收紧渲染缓存预算：CloudDock 界面以文字/卡片为主，不需要默认那么大的图像与图层缓存
+            .UseRenderCacheOptions(options =>
+            {
+                options.MaxGpuResourceBytes = 24L * 1024 * 1024;   // GPU 图像 + 图层缓存合计上限
+                options.MaxGpuImageCacheBytes = 8L * 1024 * 1024;  // 图像纹理缓存上限
+                options.MaxGpuLayerCacheBytes = 8L * 1024 * 1024;  // 图层缓存上限
+                options.MaxGlyphCacheBytes = 4L * 1024 * 1024;     // 字形缓存上限（默认 8 MB）
+                options.MaxRasterImageCacheBytes = 8L * 1024 * 1024;
+                options.MaxGradientRowCacheBytes = 2L * 1024 * 1024;
+                options.RasterThreads = 2;                         // 界面简单，限制光栅化后台线程数
+            })
 #if DEBUG
             // DevTools 只进 Debug 构建；F12 拾取元素，Ctrl+Shift+I 开关面板
             .UseDevToolsPanel()

@@ -14,6 +14,17 @@
     <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
   </PropertyGroup>
 
+  <!-- Release / AOT 运行时内存优化：小工具类应用不需要后台并发 GC 线程与服务器 GC，并裁掉未使用的诊断设施 -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <DebuggerSupport>false</DebuggerSupport>
+    <MetricsSupport>false</MetricsSupport>
+    <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="AwAUI.Desktop.App" Version="0.3.27" />
     <PackageReference Include="AwAUI.Markup" Version="0.3.27" />

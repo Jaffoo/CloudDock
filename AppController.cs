@@ -33,6 +33,8 @@ public sealed class AppController : IDisposable
     private bool _disposed;
     private bool _started;
     private bool _autoStartAtLaunch;
+    private CancellationTokenSource? _memoryTrimCts;
+    private bool _memoryTrimPosted;
 
     public static AppController? Current { get; private set; }
 
@@ -107,6 +109,8 @@ public sealed class AppController : IDisposable
             try { CacheLimiter.EnforceNow(); }
             catch (Exception ex) { Log.Write("Initial cache limit enforcement failed: " + ex.Message); }
         });
+        // Silent/tray launch: no window is visible, so return render caches and idle pages to the OS.
+        if (SilentStart) ScheduleMemoryTrim(TimeSpan.FromSeconds(10));
     }
 
     private void OnClosingRequested(WindowClosingEventArgs e)
@@ -124,6 +128,7 @@ public sealed class AppController : IDisposable
         {
             e.Cancel = true;
             _window.Hide();
+            ScheduleMemoryTrim(TimeSpan.FromSeconds(6));
         }
     }
 
@@ -138,6 +143,7 @@ public sealed class AppController : IDisposable
         void Show()
         {
             if (_window is null || _exiting) return;
+            CancelMemoryTrim();
             try
             {
                 if (!ReferenceEquals(_lifetime.MainWindow, _window))
@@ -170,6 +176,7 @@ public sealed class AppController : IDisposable
     {
         if (_exiting) return;
         _exiting = true;
+        CancelMemoryTrim();
         try
         {
             await Mounts.ShutdownAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(true);
@@ -323,6 +330,7 @@ public sealed class AppController : IDisposable
         finally
         {
             RaiseChanged();
+            if (SilentStart) ScheduleMemoryTrim(TimeSpan.FromSeconds(6));
         }
     }
 
@@ -630,17 +638,96 @@ public sealed class AppController : IDisposable
         catch (Exception ex) { Log.Write("Controller.Changed handler error: " + ex.Message); }
     }
 
+    // ───────────────────────── Idle memory reclamation ─────────────────────────
+
+    /// <summary>
+    /// Schedules an aggressive memory trim for when the window is hidden (tray / background) or when a
+    /// silent auto-start instance has finished its startup work. Cancelled as soon as the window is shown.
+    /// </summary>
+    private void ScheduleMemoryTrim(TimeSpan delay)
+    {
+        var cts = new CancellationTokenSource();
+        var previous = Interlocked.Exchange(ref _memoryTrimCts, cts);
+        if (previous is not null)
+        {
+            try { previous.Cancel(); previous.Dispose(); } catch { }
+        }
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(delay, cts.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+            if (cts.IsCancellationRequested || _exiting) return;
+            var dispatcher = _lifetime.PlatformBackend?.Dispatcher;
+            if (dispatcher is null) return;
+            if (Interlocked.Exchange(ref _memoryTrimPosted, true)) return;
+            dispatcher.Post(() =>
+            {
+                Interlocked.Exchange(ref _memoryTrimPosted, false);
+                TrimProcessMemoryOnUiThread();
+            });
+        });
+    }
+
+    private void CancelMemoryTrim()
+    {
+        var cts = Interlocked.Exchange(ref _memoryTrimCts, null);
+        if (cts is null) return;
+        try { cts.Cancel(); cts.Dispose(); } catch { }
+    }
+
+    private void TrimProcessMemoryOnUiThread()
+    {
+        if (_exiting || _window is null) return;
+        // Only trim while nothing is visible; trimming an active window would cause visible page faults.
+        if (_window.IsVisible) return;
+        try { _window.Host?.TrimMemory(aggressive: true); }
+        catch (Exception ex) { Log.Write("Renderer TrimMemory failed: " + ex.Message); }
+        try
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Idle GC failed: " + ex.Message);
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            try { NativeProcessMemory.TrimWorkingSet(); }
+            catch (Exception ex) { Log.Write("Working set trim failed: " + ex.Message); }
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _exiting = true;
+        CancelMemoryTrim();
         DisposeTray();
         try { Mounts.ShutdownAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); } catch { }
         if (ReferenceEquals(Current, this)) Current = null;
     }
 }
 
+
+/// <summary>Windows-only: asks the OS to trim this process's working set after idle/background cleanup.</summary>
+internal static class NativeProcessMemory
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+    public static void TrimWorkingSet()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        // (SIZE_T)-1, (SIZE_T)-1 removes as many pages as possible from the working set.
+        SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+    }
+}
 
 /// <summary>Human-readable formatting helpers shared by the UI.</summary>
 public static class Format
