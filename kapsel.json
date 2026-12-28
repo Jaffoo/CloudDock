@@ -28,6 +28,19 @@
   "targets": [
     {
       "format": "setupExe",
+      "rid": "win-arm64",
+      "appId": "com.example.clouddock.setup.arm64",
+      "scope": "currentUser",
+      "allowDirectoryChange": true,
+      "components": {},
+      "tasks": {
+        "desktopShortcut": "unselected"
+      }
+    }
+  ],
+  "disabledTargets": [
+    {
+      "format": "setupExe",
       "rid": "win-x64",
       "appId": "com.example.clouddock.setup",
       "scope": "currentUser",
@@ -38,9 +51,24 @@
       }
     },
     {
+      "format": "portableExe",
+      "rid": "win-x64",
+      "include": []
+    },
+    {
       "format": "portableZip",
       "rid": "win-x64",
       "include": []
+    },
+    {
+      "format": "msix",
+      "rid": "win-x64",
+      "include": [],
+      "identity": {
+        "name": "com.example.clouddock",
+        "publisher": "",
+        "version": "1.0.0.0"
+      }
     },
     {
       "format": "portableExe",
@@ -51,6 +79,16 @@
       "format": "portableZip",
       "rid": "win-arm64",
       "include": []
+    },
+    {
+      "format": "msix",
+      "rid": "win-arm64",
+      "include": [],
+      "identity": {
+        "name": "com.example.clouddock",
+        "publisher": "",
+        "version": "1.0.0.0"
+      }
     },
     {
       "format": "app",
@@ -150,44 +188,6 @@
       "format": "tarGz",
       "rid": "linux-arm64",
       "include": []
-    }
-  ],
-  "disabledTargets": [
-    {
-      "format": "setupExe",
-      "rid": "win-arm64",
-      "appId": "com.example.clouddock.setup.arm64",
-      "scope": "currentUser",
-      "allowDirectoryChange": true,
-      "components": {},
-      "tasks": {
-        "desktopShortcut": "unselected"
-      }
-    },
-    {
-      "format": "msix",
-      "rid": "win-arm64",
-      "include": [],
-      "identity": {
-        "name": "com.example.clouddock",
-        "publisher": "",
-        "version": "1.0.0.0"
-      }
-    },
-    {
-      "format": "portableExe",
-      "rid": "win-x64",
-      "include": []
-    },
-    {
-      "format": "msix",
-      "rid": "win-x64",
-      "include": [],
-      "identity": {
-        "name": "com.example.clouddock",
-        "publisher": "",
-        "version": "1.0.0.0"
-      }
     }
   ]
 }
