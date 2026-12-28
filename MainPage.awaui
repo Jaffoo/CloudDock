@@ -1,0 +1,1788 @@
+@using System.Collections.Generic
+@using System.Globalization
+@using System.IO
+@using System.Linq
+@using System.Threading
+@using System.Threading.Tasks
+@using AwAUI.Platform
+
+@* 首次启动引导：Windows 需要 WinFsp，Linux 需要 davfs2，macOS 原生支持。 *@
+@if (ShowOnboarding)
+{
+    <div class="flex h-full w-full items-center justify-center overflow-y-auto bg-muted p-8">
+        <div class="flex w-full max-w-2xl flex-col gap-6">
+            <div class="flex items-center justify-center gap-3">
+                <img src="@LogoPath" alt="CloudDock 图标" width="44" height="44" class="h-11 w-11 rounded-xl" />
+                <div class="flex flex-col">
+                    <text class="text-xl font-semibold text-foreground">CloudDock</text>
+                    <text class="text-sm text-muted-foreground">把 WebDAV 挂载为本地磁盘</text>
+                </div>
+            </div>
+
+            <Card>
+                <CardHeader>
+                    <CardTitle>首次启动 · 准备运行环境</CardTitle>
+                    <CardDescription>先检查系统里是否已经有所需的挂载组件；已安装会自动跳过这一步。</CardDescription>
+                </CardHeader>
+                <CardContent Class="flex flex-col gap-5">
+                    @if (CheckingPrereq)
+                    {
+                        <div class="flex items-center gap-3 rounded-lg border border-border p-4">
+                            <Spinner />
+                            <text class="text-sm text-muted-foreground">正在检查运行环境…</text>
+                        </div>
+                    }
+                    else if (Prereq is { } info)
+                    {
+                        @if (info.Installed)
+                        {
+                            <Alert>
+                                <Icon Document="@LucideIcons.CircleCheck" Size="16px" />
+                                <AlertTitle>@info.Title 已就绪</AlertTitle>
+                                <AlertDescription>@info.Detail</AlertDescription>
+                            </Alert>
+                            <div class="flex justify-end">
+                                <Button @onclick="EnterAppFromOnboarding">
+                                    <Icon Document="@LucideIcons.ArrowRight" Size="16px" /> 进入 CloudDock
+                                </Button>
+                            </div>
+                        }
+                        else
+                        {
+                            <Alert Variant="AlertVariant.Destructive">
+                                <Icon Document="@LucideIcons.TriangleAlert" Size="16px" />
+                                <AlertTitle>未检测到 @info.Title</AlertTitle>
+                                <AlertDescription>@info.PlatformNote</AlertDescription>
+                            </Alert>
+
+                            <div class="flex flex-col gap-2">
+                                <text class="text-sm font-semibold text-foreground">第 1 步 · 安装 @info.Title</text>
+                                <text class="text-sm text-muted-foreground">@info.Detail</text>
+                                @if (info.InstallCommand.Length > 0)
+                                {
+                                    <div class="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted px-3 py-2">
+                                        <text class="min-w-0 flex-1 text-xs text-foreground">@info.InstallCommand</text>
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="OnCopyInstallCommand">
+                                            <Icon Document="@LucideIcons.Copy" Size="14px" /> 复制
+                                        </Button>
+                                    </div>
+                                    <text class="text-xs text-muted-foreground">可以点击下方“自动安装”，或复制命令到终端 / PowerShell 执行，也可以打开发布页手动下载安装包。</text>
+                                }
+                            </div>
+
+                            <div class="flex flex-col gap-1">
+                                <text class="text-sm font-semibold text-foreground">第 2 步 · 重新检测</text>
+                                <text class="text-sm text-muted-foreground">安装完成后回到这里点击“重新检测”。检测通过后会自动进入应用；如果仍未生效，请尝试重启系统后重新打开 CloudDock。</text>
+                            </div>
+
+                            @if (InstallingPrereq || InstallOutput.Length > 0)
+                            {
+                                <div class="flex flex-col gap-2">
+                                    <div class="flex items-center gap-2">
+                                        @if (InstallingPrereq)
+                                        {
+                                            <Spinner />
+                                        }
+                                        <text class="text-sm font-medium text-foreground">@(InstallingPrereq ? "正在安装，请在弹出的系统窗口中确认…" : "安装输出")</text>
+                                    </div>
+                                    @if (InstallOutput.Length > 0)
+                                    {
+                                        <div class="max-h-40 overflow-y-auto rounded-lg border border-border bg-muted p-3">
+                                            <text class="text-xs text-muted-foreground">@InstallOutput</text>
+                                        </div>
+                                    }
+                                </div>
+                            }
+
+                            <div class="flex flex-wrap items-center gap-2">
+                                @if (info.CanAutoInstall)
+                                {
+                                    <Button Disabled="@InstallingPrereq" @onclick="OnInstallPrerequisite">
+                                        <Icon Document="@LucideIcons.Download" Size="16px" /> @(InstallingPrereq ? "正在安装…" : "自动安装")
+                                    </Button>
+                                }
+                                <Button Variant="@(info.CanAutoInstall ? ButtonVariant.Outline : ButtonVariant.Default)" Disabled="@(InstallingPrereq || CheckingPrereq)" @onclick="OnRecheckPrerequisite">
+                                    <Icon Document="@LucideIcons.RefreshCw" Size="16px" /> 重新检测
+                                </Button>
+                                @if (info.DownloadUrl is not null)
+                                {
+                                    <Button Variant="ButtonVariant.Outline" @onclick="OnOpenDownloadPage">
+                                        <Icon Document="@LucideIcons.ExternalLink" Size="16px" /> 打开发布页
+                                    </Button>
+                                }
+                                <Button Variant="ButtonVariant.Ghost" Disabled="@InstallingPrereq" @onclick="SkipOnboarding">稍后再说</Button>
+                            </div>
+                        }
+                    }
+                    else
+                    {
+                        <Alert Variant="AlertVariant.Destructive">
+                            <Icon Document="@LucideIcons.TriangleAlert" Size="16px" />
+                            <AlertTitle>环境检查失败</AlertTitle>
+                            <AlertDescription>无法完成运行环境检查，请点击“重新检测”重试。</AlertDescription>
+                        </Alert>
+                        <div class="flex justify-end">
+                            <Button @onclick="OnRecheckPrerequisite">
+                                <Icon Document="@LucideIcons.RefreshCw" Size="16px" /> 重新检测
+                            </Button>
+                        </div>
+                    }
+                </CardContent>
+            </Card>
+
+            <text class="text-center text-xs text-muted-foreground">Windows 使用 WinFsp · Linux 使用 davfs2 · macOS 原生支持 WebDAV</text>
+        </div>
+    </div>
+}
+else
+{
+    <div class="@(Dark ? "dark" : "") flex h-full w-full overflow-hidden bg-background text-foreground">
+        @* ───────────── 侧边栏 ───────────── *@
+        <div class="flex h-full w-64 shrink-0 flex-col border-r border-border bg-card">
+            <div class="flex items-center gap-3 px-5 py-5">
+                <img src="@LogoPath" alt="CloudDock 图标" width="48" height="48" class="h-12 w-12 shrink-0 rounded-xl" />
+                <div class="flex flex-col">
+                    <text class="text-base font-semibold text-card-foreground">CloudDock</text>
+                    <text class="text-xs text-muted-foreground">WebDAV 本地磁盘</text>
+                </div>
+            </div>
+
+            <div class="flex flex-1 flex-col gap-1 px-3 py-2">
+                <Button Variant="@NavDrivesVariant" Class="w-full justify-start gap-2" @onclick="ShowDrivesPage">
+                    <Icon Document="@LucideIcons.HardDrive" Size="16px" /> 磁盘管理
+                </Button>
+                <Button Variant="@NavSettingsVariant" Class="w-full justify-start gap-2" @onclick="ShowSettingsPage">
+                    <Icon Document="@LucideIcons.Settings" Size="16px" /> 设置
+                </Button>
+            </div>
+
+            <div class="mx-3 mb-3 flex flex-col gap-3 rounded-lg border border-border bg-background p-3">
+                @if (Prereq is { } env)
+                {
+                    <div class="flex items-center gap-2">
+                        <Icon Document="@(env.Installed ? LucideIcons.ShieldCheck : LucideIcons.TriangleAlert)" Size="16px" />
+                        <text class="text-sm font-medium text-foreground">@(env.Installed ? "运行环境就绪" : "缺少运行环境")</text>
+                    </div>
+                    <text class="text-xs text-muted-foreground">@(env.Installed ? env.Kind == PrerequisiteKind.None ? env.PlatformNote : "已检测到 " + env.Title : "未检测到 " + env.Title)</text>
+                    @if (!env.Installed)
+                    {
+                        <Button Variant="ButtonVariant.Destructive" Size="ButtonSize.Sm" Class="w-full" @onclick="OpenOnboarding">
+                            <Icon Document="@LucideIcons.Download" Size="14px" /> 去安装
+                        </Button>
+                    }
+                }
+                else
+                {
+                    <div class="flex items-center gap-2">
+                        <Spinner />
+                        <text class="text-xs text-muted-foreground">正在检查运行环境…</text>
+                    </div>
+                }
+            </div>
+
+            <div class="flex items-center justify-between border-t border-border px-4 py-3">
+                <text class="text-xs text-muted-foreground">v@(AppPathsVersion)</text>
+                <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSm" aria-label="切换浅色/深色主题" @onclick="ToggleTheme">
+                    <Icon Document="@(Dark ? LucideIcons.Sun : LucideIcons.Moon)" Size="16px" />
+                </Button>
+            </div>
+        </div>
+
+        @* ───────────── 主内容区 ───────────── *@
+        <div class="flex h-full min-w-0 flex-1 flex-col">
+            <div class="flex shrink-0 items-center justify-between gap-4 border-b border-border px-8 py-5">
+                <div class="flex min-w-0 flex-col gap-1">
+                    <text class="text-xl font-semibold text-foreground">@PageTitle</text>
+                    <text class="text-sm text-muted-foreground">@PageSubtitle</text>
+                </div>
+                @if (Page == "drives")
+                {
+                    <div class="flex shrink-0 items-center gap-2">
+                        <Button Variant="ButtonVariant.Outline" Disabled="@(Drives.Count == 0)" @onclick="RequestClearAll">
+                            <Icon Document="@LucideIcons.RotateCcw" Size="16px" /> 清空全部缓存
+                        </Button>
+                        <Button @onclick="OpenAddForm">
+                            <Icon Document="@LucideIcons.Plus" Size="16px" /> 添加 WebDAV 盘
+                        </Button>
+                    </div>
+                }
+            </div>
+
+            <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-8 py-6">
+                @if (Prereq is { Installed: false } missing)
+                {
+                    <Alert Variant="AlertVariant.Destructive">
+                        <Icon Document="@LucideIcons.TriangleAlert" Size="16px" />
+                        <AlertTitle>尚未安装 @missing.Title</AlertTitle>
+                        <AlertDescription>@missing.PlatformNote 完成安装并重新检测后，才能挂载磁盘。</AlertDescription>
+                        <AlertAction>
+                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="OpenOnboarding">查看安装引导</Button>
+                        </AlertAction>
+                    </Alert>
+                }
+
+                @if (Page == "drives")
+                {
+                    @if (IsRestrictedEnvironment)
+                    {
+                        <Alert>
+                            <Icon Document="@LucideIcons.TriangleAlert" Size="16px" />
+                            <AlertTitle>当前处于受限运行环境，非管理员挂载会被系统拒绝（0xC0000022）</AlertTitle>
+                            <AlertDescription>无法写入用户 AppData 目录（默认 %LOCALAPPDATA%\CloudDock），数据已回退到软件所在目录；这种受限会话通常也禁止本程序创建盘符。请完全退出 CloudDock 后，在文件资源管理器里直接双击 CloudDock.exe 以普通方式重新启动（不要从代理/受限终端启动），并确认“设置 → 数据与配置”中的配置文件路径为 C:\Users\{用户}\AppData\Local\CloudDock\config.json。</AlertDescription>
+                        </Alert>
+                    }
+                    @* 概览统计 *@
+                    <div class="grid shrink-0 grid-cols-3 gap-4">
+                        <div class="flex items-center justify-between rounded-xl border border-border bg-card p-5">
+                            <div class="flex flex-col gap-1">
+                                <text class="text-sm text-muted-foreground">已配置磁盘</text>
+                                <text class="text-2xl font-semibold text-card-foreground">@Drives.Count</text>
+                            </div>
+                            <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                                <Icon Document="@LucideIcons.Server" Size="18px" />
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between rounded-xl border border-border bg-card p-5">
+                            <div class="flex flex-col gap-1">
+                                <text class="text-sm text-muted-foreground">当前已挂载</text>
+                                <text class="text-2xl font-semibold text-card-foreground">@MountedCount</text>
+                            </div>
+                            <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                                <Icon Document="@LucideIcons.HardDrive" Size="18px" />
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between rounded-xl border border-border bg-card p-5">
+                            <div class="flex flex-col gap-1">
+                                <text class="text-sm text-muted-foreground">本地缓存占用</text>
+                                <text class="text-2xl font-semibold text-card-foreground">@Format.Bytes(TotalCacheBytes)</text>
+                            </div>
+                            <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                                <Icon Document="@LucideIcons.Database" Size="18px" />
+                            </div>
+                        </div>
+                    </div>
+
+                    @if (Drives.Count == 0)
+                    {
+                        <div class="flex flex-1 items-center justify-center rounded-xl border border-dashed border-border bg-card">
+                            <Empty>
+                                <EmptyHeader>
+                                    <EmptyMedia Variant="EmptyMediaVariant.Icon">
+                                        <Icon Document="@LucideIcons.HardDrive" Size="24px" />
+                                    </EmptyMedia>
+                                    <EmptyTitle>还没有 WebDAV 磁盘</EmptyTitle>
+                                    <EmptyDescription>添加一个 WebDAV 账号并选择盘符与名称。保存后不会自动挂载，需要在列表中手动点击“挂载”。</EmptyDescription>
+                                </EmptyHeader>
+                                <EmptyContent>
+                                    <Button @onclick="OpenAddForm">
+                                        <Icon Document="@LucideIcons.Plus" Size="16px" /> 添加第一个 WebDAV 盘
+                                    </Button>
+                                </EmptyContent>
+                            </Empty>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="flex shrink-0 items-center justify-between">
+                            <text class="text-sm font-medium text-foreground">已配置的磁盘</text>
+                            <text class="text-xs text-muted-foreground">保存修改后需手动挂载 · 挂载中的磁盘请先卸载再修改或清理缓存</text>
+                        </div>
+
+                        <div class="flex flex-col gap-4 pb-2">
+                            @foreach (var vm in Drives)
+                            {
+                                <div @key="vm.Id" class="flex flex-col rounded-xl border border-border bg-card p-5">
+                                    <div class="flex flex-wrap items-start justify-between gap-4">
+                                        <div class="flex min-w-0 flex-1 items-start gap-4">
+                                            <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                                                <text class="text-sm font-bold">@vm.LetterBadge</text>
+                                            </div>
+                                            <div class="flex min-w-0 flex-1 flex-col gap-1">
+                                                <div class="flex flex-wrap items-center gap-2">
+                                                    <text class="text-base font-semibold text-card-foreground">@vm.Name</text>
+                                                    <Badge Variant="@vm.StatusVariant">@vm.StatusText</Badge>
+                                                    @if (vm.IsMounted)
+                                                    {
+                                                        <Badge Variant="BadgeVariant.Outline">@vm.CapacityBadge</Badge>
+                                                    }
+                                                </div>
+                                                <text class="text-sm text-muted-foreground">@vm.Url</text>
+                                                <text class="text-xs text-muted-foreground">@vm.SizeSummary · 缓存 @vm.CacheText</text>
+                                            </div>
+                                        </div>
+
+                                        <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                                            @if (vm.Mount.Phase == MountPhase.Mounting)
+                                            {
+                                                <Button Variant="ButtonVariant.Secondary" Size="ButtonSize.Sm" Disabled="true">
+                                                    <Spinner Class="mr-1" /> 挂载中
+                                                </Button>
+                                            }
+                                            else if (vm.Mount.Phase == MountPhase.Unmounting)
+                                            {
+                                                <Button Variant="ButtonVariant.Secondary" Size="ButtonSize.Sm" Disabled="true">
+                                                    <Spinner Class="mr-1" /> 卸载中
+                                                </Button>
+                                            }
+                                            else if (vm.IsMounted)
+                                            {
+                                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="() => OnToggleMount(vm.Id)">
+                                                    <Icon Document="@LucideIcons.Square" Size="14px" /> 卸载
+                                                </Button>
+                                            }
+                                            else
+                                            {
+                                                <Button Size="ButtonSize.Sm" @onclick="() => OnToggleMount(vm.Id)">
+                                                    <Icon Document="@LucideIcons.Play" Size="14px" /> @(vm.IsFailed ? "重新挂载" : "挂载")
+                                                </Button>
+                                            }
+                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@(vm.IsMounted || vm.IsBusy)" @onclick="() => OnEditDrive(vm)">
+                                                <Icon Document="@LucideIcons.Pencil" Size="14px" /> 修改
+                                            </Button>
+                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@(vm.IsMounted || vm.IsBusy)" @onclick="() => OnRequestClearDrive(vm.Id)">
+                                                <Icon Document="@LucideIcons.RotateCcw" Size="14px" /> 清空缓存
+                                            </Button>
+                                            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" Class="text-destructive" Disabled="@vm.IsBusy" @onclick="() => OnRequestDeleteDrive(vm.Id)">
+                                                <Icon Document="@LucideIcons.Trash2" Size="14px" /> 删除
+                                            </Button>
+                                        </div>
+                                    </div>
+
+                                    @if (vm.IsFailed && vm.Mount.Error is { } mountError)
+                                    {
+                                        <div class="mt-4">
+                                            <Alert Variant="AlertVariant.Destructive">
+                                                <Icon Document="@LucideIcons.CircleX" Size="16px" />
+                                                <AlertTitle>挂载失败</AlertTitle>
+                                                <AlertDescription>@mountError</AlertDescription>
+                                            </Alert>
+                                        </div>
+                                    }
+
+                                    @if (vm.IsMounted)
+                                    {
+                                        <div class="mt-4 flex flex-col gap-3 rounded-lg border border-border bg-muted p-4">
+                                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                                <div class="flex items-center gap-2">
+                                                    <Icon Document="@LucideIcons.FolderOpen" Size="15px" />
+                                                    <text class="text-sm font-medium text-foreground">已挂载到 @vm.MountPointLabel</text>
+                                                </div>
+                                                <text class="text-sm text-muted-foreground">已用 @vm.UsedText / @Format.Bytes(vm.Mount.TotalBytes)</text>
+                                            </div>
+                                            <Progress Value="@vm.UsedPercent" Max="100" />
+                                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                                <text class="text-xs text-muted-foreground">可用 @Format.Bytes(vm.Mount.FreeBytes) · @vm.CapacityLabel</text>
+                                                <Button Variant="ButtonVariant.Link" Size="ButtonSize.Xs" @onclick="() => OnOpenMountPoint(vm)">
+                                                    <Icon Document="@LucideIcons.ExternalLink" Size="13px" /> 在文件管理器中打开
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    }
+                                    else if (vm.Config.Mounted && !vm.IsBusy)
+                                    {
+                                        <div class="mt-4 flex items-center gap-2 rounded-lg border border-border bg-muted px-3 py-2">
+                                            <Icon Document="@LucideIcons.Clock" Size="14px" />
+                                            <text class="text-xs text-muted-foreground">上次运行时处于挂载状态：开启开机自启动后，下次登录 Windows 会自动恢复挂载；当前也可以手动点击“挂载”。</text>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+                else
+                {
+                    @* ───────────── 设置页 ───────────── *@
+                    <Card Class="shrink-0">
+                        <CardHeader>
+                            <CardTitle>缓存设置</CardTitle>
+                            <CardDescription>打开文件时下载的内容会保存在本地缓存目录；写入先落到缓存，并在刷新或关闭文件时上传到 WebDAV。</CardDescription>
+                        </CardHeader>
+                        <CardContent Class="flex flex-col gap-4">
+                            <div class="flex flex-col gap-2">
+                                <Label For="cache-path">缓存根目录</Label>
+                                <div class="flex items-center gap-2">
+                                    <Input Id="cache-path" Value="@SettingsCachePath" ValueChanged="OnSettingsCachePathChanged" Placeholder="@DefaultCacheRoot" Class="flex-1" />
+                                    <Button Variant="ButtonVariant.Outline" Disabled="@(!CanBrowseFolders)" @onclick="OnBrowseCacheFolder">
+                                        <Icon Document="@LucideIcons.FolderOpen" Size="16px" /> 浏览…
+                                    </Button>
+                                    <Button Variant="ButtonVariant.Ghost" Disabled="@(SettingsCachePath.Length == 0)" @onclick="ResetCachePathToDefault">恢复默认</Button>
+                                </div>
+                                <text class="text-sm text-muted-foreground">留空使用默认目录：@DefaultCacheRoot。每个盘使用独立子目录：{缓存根目录}/{盘名称}。</text>
+                                <text class="text-xs text-muted-foreground">当前生效：@EffectiveCacheRootPreview（保存设置后，挂载与清空缓存都会使用新的路径）</text>
+                            </div>
+
+                            <div class="flex flex-col gap-2">
+                                <Label For="cache-limit">缓存大小上限</Label>
+                                <div class="flex items-center gap-2">
+                                    <Input Id="cache-limit" Value="@SettingsCacheLimit" ValueChanged="OnSettingsCacheLimitChanged" Placeholder="5" Class="w-64" />
+                                    <div class="w-24 shrink-0">
+                                        <Select Value="@SettingsCacheLimitUnit" ValueChanged="OnSettingsCacheLimitUnitChanged">
+                                            <SelectTrigger aria-label="缓存大小单位">
+                                                <SelectValue Placeholder="GB" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem Value="GB">GB</SelectItem>
+                                                <SelectItem Value="TB">TB</SelectItem>
+                                                <SelectItem Value="PB">PB</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+                                <text class="text-sm text-muted-foreground">默认 5 GB，留空恢复默认。所有磁盘的缓存合计超过上限时，会自动删除最久未使用的缓存文件；正在打开或尚未上传的文件不会被清理。单位可选 GB / TB / PB。</text>
+                                <text class="text-xs text-muted-foreground">当前缓存占用 @Format.Bytes(TotalCacheBytes) / 上限 @EffectiveCacheLimitText</text>
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card Class="shrink-0">
+                        <CardHeader>
+                            <CardTitle>启动与托盘</CardTitle>
+                            <CardDescription>开机自启动使用静默启动：登录 Windows 后自动在后台运行，不弹出主窗口，并恢复上次处于挂载状态的磁盘。</CardDescription>
+                        </CardHeader>
+                        <CardContent Class="flex flex-col gap-4">
+                            <div class="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+                                <div class="flex min-w-0 flex-col gap-1">
+                                    <Label For="auto-start">开机自启动（静默启动 + 自动恢复挂载）</Label>
+                                    <text class="text-sm text-muted-foreground">登录系统后以 --silent 参数静默启动 CloudDock。在 Windows 上，如果某个磁盘在退出/关机前处于挂载状态，启动时会自动重新挂载它；曾经手动卸载的磁盘不会自动挂载。</text>
+                                    @if (!AutoStartSupported)
+                                    {
+                                        <text class="text-xs text-destructive">当前平台不支持开机自启动。</text>
+                                    }
+                                </div>
+                                <Switch Id="auto-start" Checked="@SettingsAutoStart" CheckedChanged="OnSettingsAutoStartChanged" Disabled="@(!AutoStartSupported)" />
+                            </div>
+
+                            <div class="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+                                <div class="flex min-w-0 flex-col gap-1">
+                                    <Label For="tray-enabled">启用系统托盘</Label>
+                                    <text class="text-sm text-muted-foreground">启用后关闭主窗口会最小化到托盘，托盘菜单可显示主窗口或彻底退出。禁用后不显示托盘图标，但完全不影响已挂载的磁盘：程序会继续在后台静默运行，关闭主窗口只隐藏界面，再次运行 CloudDock 即可重新打开。</text>
+                                    @if (!TraySupported)
+                                    {
+                                        <text class="text-xs text-destructive">当前平台不支持系统托盘。</text>
+                                    }
+                                    else if (!SettingsTray)
+                                    {
+                                        <text class="text-xs text-muted-foreground">托盘已禁用：可通过再次运行 CloudDock 唤出窗口，或在下方点击“退出程序”彻底退出。</text>
+                                    }
+                                </div>
+                                <Switch Id="tray-enabled" Checked="@SettingsTray" CheckedChanged="OnSettingsTrayChanged" Disabled="@(!TraySupported)" />
+                            </div>
+
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <text class="text-sm text-muted-foreground">@(SettingsDirty ? "有未保存的更改。" : "当前设置已保存到 config.json。")</text>
+                                <div class="flex items-center gap-2">
+                                    <Button Variant="ButtonVariant.Outline" Disabled="@(!SettingsDirty || SavingSettings)" @onclick="ReloadSettings">撤销更改</Button>
+                                    <Button Disabled="@(!SettingsDirty || SavingSettings)" @onclick="OnSaveSettings">
+                                        <Icon Document="@LucideIcons.Save" Size="16px" /> @(SavingSettings ? "保存中…" : "保存设置")
+                                    </Button>
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4">
+                                <div class="flex min-w-0 flex-1 flex-col gap-1">
+                                    <text class="text-sm font-medium text-foreground">退出 CloudDock</text>
+                                    <text class="text-sm text-muted-foreground">彻底退出会卸载全部已挂载的磁盘并停止后台静默运行。仅关闭主窗口不会影响挂载中的磁盘；需要退出后台进程时请使用此按钮。</text>
+                                </div>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="RequestExitApp">
+                                    <Icon Document="@LucideIcons.Power" Size="14px" /> 退出程序
+                                </Button>
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card Class="shrink-0">
+                        <CardHeader>
+                            <CardTitle>运行环境</CardTitle>
+                            <CardDescription>@BackendText</CardDescription>
+                        </CardHeader>
+                        <CardContent Class="flex flex-col gap-4">
+                            @if (Prereq is { } p)
+                            {
+                                <div class="flex flex-wrap items-start justify-between gap-3">
+                                    <div class="flex min-w-0 flex-1 items-start gap-3">
+                                        <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                                            <Icon Document="@(p.Installed ? LucideIcons.ShieldCheck : LucideIcons.TriangleAlert)" Size="18px" />
+                                        </div>
+                                        <div class="flex min-w-0 flex-1 flex-col gap-1">
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <text class="text-sm font-semibold text-foreground">@p.Title</text>
+                                                <Badge Variant="@(p.Installed ? BadgeVariant.Default : BadgeVariant.Destructive)">@(p.Installed ? "已安装" : "未安装")</Badge>
+                                            </div>
+                                            <text class="text-sm text-muted-foreground">@p.Detail</text>
+                                        </div>
+                                    </div>
+                                    <div class="flex shrink-0 flex-wrap items-center gap-2">
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@CheckingPrereq" @onclick="OnRecheckPrerequisite">
+                                            <Icon Document="@LucideIcons.RefreshCw" Size="14px" /> 重新检测
+                                        </Button>
+                                        @if (!p.Installed)
+                                        {
+                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="OpenOnboarding">
+                                                <Icon Document="@LucideIcons.Download" Size="14px" /> 打开安装引导
+                                            </Button>
+                                        }
+                                    </div>
+                                </div>
+                                @if (!p.Installed && p.InstallCommand.Length > 0)
+                                {
+                                    <div class="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted px-3 py-2">
+                                        <text class="min-w-0 flex-1 text-xs text-foreground">@p.InstallCommand</text>
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="OnCopyInstallCommand">
+                                            <Icon Document="@LucideIcons.Copy" Size="14px" /> 复制
+                                        </Button>
+                                    </div>
+                                }
+                            }
+                            else
+                            {
+                                <div class="flex items-center gap-2">
+                                    <Spinner />
+                                    <text class="text-sm text-muted-foreground">正在检查运行环境…</text>
+                                </div>
+                            }
+                        </CardContent>
+                    </Card>
+
+                    <Card Class="shrink-0">
+                        <CardHeader>
+                            <CardTitle>数据与配置</CardTitle>
+                            <CardDescription>配置保存在 config.json，包含 config（全局设置）与 webdav（磁盘列表）两个对象。</CardDescription>
+                        </CardHeader>
+                        <CardContent Class="flex flex-col gap-3">
+                            @if (UsingSoftwareDataDirectory)
+                            {
+                                <Alert>
+                                    <Icon Document="@LucideIcons.Info" Size="16px" />
+                                    <AlertTitle>数据保存在软件所在目录</AlertTitle>
+                                    <AlertDescription>当前环境无法写入用户 AppData 目录（默认 %LOCALAPPDATA%\CloudDock），已按回退策略使用 CloudDock.exe 所在目录；可直接查看或备份下方的 config.json 与 Cache。</AlertDescription>
+                                </Alert>
+                            }
+                            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                                <div class="flex min-w-0 flex-1 flex-col gap-1">
+                                    <text class="text-sm font-medium text-foreground">配置文件</text>
+                                    <text class="text-xs text-muted-foreground">@ConfigPath</text>
+                                </div>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="OnOpenConfigLocation">
+                                    <Icon Document="@LucideIcons.FolderOpen" Size="14px" /> 打开所在位置
+                                </Button>
+                            </div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                                <div class="flex min-w-0 flex-1 flex-col gap-1">
+                                    <text class="text-sm font-medium text-foreground">生效的缓存根目录</text>
+                                    <text class="text-xs text-muted-foreground">@CacheRootEffective</text>
+                                </div>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="OnOpenCacheLocation">
+                                    <Icon Document="@LucideIcons.FolderOpen" Size="14px" /> 打开缓存目录
+                                </Button>
+                            </div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                                <div class="flex min-w-0 flex-1 flex-col gap-1">
+                                    <text class="text-sm font-medium text-foreground">挂载后端</text>
+                                    <text class="text-xs text-muted-foreground">@BackendText</text>
+                                </div>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" @onclick="OpenOnboarding">
+                                    <Icon Document="@LucideIcons.Sparkles" Size="14px" /> 运行环境引导
+                                </Button>
+                            </div>
+                        </CardContent>
+                    </Card>
+                }
+            </div>
+        </div>
+    </div>
+
+    @* ───────────── 添加 / 修改磁盘对话框 ───────────── *@
+    <Dialog Open="@FormOpen" OpenChanged="OnFormOpenChanged">
+        <DialogContent>
+            <DialogHeader>
+                <DialogTitle>@(IsEditing ? "修改 WebDAV 磁盘" : "添加 WebDAV 磁盘")</DialogTitle>
+                <DialogDescription>保存后不会自动挂载，请在磁盘列表中手动点击“挂载”。</DialogDescription>
+            </DialogHeader>
+
+            <div class="flex flex-col gap-4 py-2">
+                <div class="flex flex-col gap-2">
+                    <Label For="drive-name">盘名称</Label>
+                    <Input Id="drive-name" Value="@FName" ValueChanged="OnFNameChanged" Placeholder="例如：我的云盘（名称不能重复）" />
+                    <text class="text-xs text-muted-foreground">用作磁盘显示名称，同时决定默认缓存子目录名。</text>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="flex flex-col gap-2">
+                        <Label For="drive-letter">盘符</Label>
+                        <Select Value="@FLetter" ValueChanged="OnFLetterChanged" Disabled="@(LetterOptions.Count == 0)">
+                            <SelectTrigger aria-label="盘符" Id="drive-letter">
+                                <SelectValue Placeholder="选择盘符" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                @foreach (var option in LetterOptions)
+                                {
+                                    <SelectItem @key="option" Value="@option">@LetterOptionLabel(option)</SelectItem>
+                                }
+                            </SelectContent>
+                        </Select>
+                        <text class="text-xs text-muted-foreground">@LetterHint</text>
+                    </div>
+
+                    <div class="flex flex-col gap-2">
+                        <Label For="drive-size">盘的大小（可选）</Label>
+                        <div class="flex items-center gap-2">
+                            <Input Id="drive-size" Value="@FSize" ValueChanged="OnFSizeChanged" Placeholder="留空 = 自动获取" Class="min-w-0 flex-1" />
+                            <div class="w-24 shrink-0">
+                                <Select Value="@FSizeUnit" ValueChanged="OnFSizeUnitChanged">
+                                    <SelectTrigger aria-label="容量单位">
+                                        <SelectValue Placeholder="单位" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem Value="GB">GB</SelectItem>
+                                        <SelectItem Value="TB">TB</SelectItem>
+                                        <SelectItem Value="PB">PB</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        </div>
+                        <text class="text-xs text-muted-foreground">留空：挂载时自动读取 WebDAV 容量，读取不到则默认 1 TB。单位可选 GB / TB / PB。</text>
+                    </div>
+                </div>
+
+                <div class="flex flex-col gap-2">
+                    <Label For="drive-url">WebDAV 地址</Label>
+                    <Input Id="drive-url" Value="@FUrl" ValueChanged="OnFUrlChanged" Placeholder="https://dav.example.com/remote.php/dav/files/me/" />
+                    <text class="text-xs text-muted-foreground">支持 http:// 与 https://；建议使用 HTTPS 和应用专用密码（Basic 认证）。</text>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="flex flex-col gap-2">
+                        <Label For="drive-user">用户名</Label>
+                        <Input Id="drive-user" Value="@FUser" ValueChanged="OnFUserChanged" Placeholder="可留空（匿名访问）" />
+                    </div>
+                    <div class="flex flex-col gap-2">
+                        <Label For="drive-pass">密码 / 应用密码</Label>
+                        <Input Id="drive-pass" Value="@FPass" ValueChanged="OnFPassChanged" InputType="password" Placeholder="可留空" />
+                    </div>
+                </div>
+
+                <Alert>
+                    <Icon Document="@LucideIcons.Info" Size="16px" />
+                    <AlertTitle>容量规则</AlertTitle>
+                    <AlertDescription>填写了容量时以填写值为准；留空时挂载阶段会读取 WebDAV 服务器返回的容量（RFC 4331 配额），服务器未返回则使用 1 TB 默认值。</AlertDescription>
+                </Alert>
+
+                @if (FormError.Length > 0)
+                {
+                    <Alert Variant="AlertVariant.Destructive">
+                        <Icon Document="@LucideIcons.TriangleAlert" Size="16px" />
+                        <AlertTitle>无法保存</AlertTitle>
+                        <AlertDescription>@FormError</AlertDescription>
+                    </Alert>
+                }
+            </div>
+
+            <DialogFooter>
+                <DialogClose AsChild>
+                    <Button Variant="ButtonVariant.Outline" Disabled="@FormSaving">取消</Button>
+                </DialogClose>
+                <Button Disabled="@FormSaving" @onclick="OnSaveForm">
+                    <Icon Document="@LucideIcons.Save" Size="16px" /> @(FormSaving ? "保存中…" : "保存")
+                </Button>
+            </DialogFooter>
+        </DialogContent>
+    </Dialog>
+
+    @* ───────────── 操作确认对话框 ───────────── *@
+    <AlertDialog Open="@ConfirmOpen" OpenChanged="OnConfirmOpenChanged">
+        <AlertDialogContent Size="AlertDialogSize.Sm">
+            <AlertDialogHeader>
+                <AlertDialogTitle>@ConfirmTitle</AlertDialogTitle>
+                <AlertDialogDescription>@ConfirmDescription</AlertDialogDescription>
+            </AlertDialogHeader>
+            @if (ConfirmDetail.Length > 0)
+            {
+                <div class="w-full min-w-0 rounded-md border border-border bg-muted px-3 py-2">
+                    <text class="block text-left text-xs break-all text-muted-foreground">@ConfirmDetail</text>
+                </div>
+            }
+            <AlertDialogFooter>
+                <AlertDialogCancel Disabled="@ConfirmBusy">取消</AlertDialogCancel>
+                <AlertDialogAction Variant="@ConfirmActionVariant" Disabled="@ConfirmBusy" OnClick="OnConfirmClicked">
+                    @(ConfirmBusy ? "处理中…" : ConfirmActionLabel)
+                </AlertDialogAction>
+            </AlertDialogFooter>
+        </AlertDialogContent>
+    </AlertDialog>
+}
+
+<Toaster Store="@_toasts" Position="ToasterPosition.BottomRight" VisibleToasts="4" RichColors="true" />
+
+@code {
+    sealed record DriveVm(WebDavDriveConfig Config, MountSnapshot Mount, string CacheDir, long CacheBytes)
+    {
+        public string Id => Config.Id;
+        public string Name => Config.Name;
+        public string Url => Config.Url;
+        public string Letter => Config.Letter;
+        public string LetterBadge => OperatingSystem.IsWindows() ? Config.Letter + ":" : Config.Letter;
+        public bool IsMounted => Mount.Phase == MountPhase.Mounted;
+        public bool IsBusy => Mount.IsBusy;
+        public bool IsFailed => Mount.Phase == MountPhase.Failed;
+        public string MountPoint => Mount.MountPoint ?? "—";
+        public string MountPointLabel => Mount.BridgedToInteractiveSession ? MountPoint + "（已同步到桌面会话）" : MountPoint;
+        public string CacheText => Format.Bytes(CacheBytes);
+
+        public string StatusText => Mount.Phase switch
+        {
+            MountPhase.Mounting => "挂载中",
+            MountPhase.Mounted => "已挂载",
+            MountPhase.Unmounting => "卸载中",
+            MountPhase.Failed => "挂载失败",
+            _ => "未挂载",
+        };
+
+        public BadgeVariant StatusVariant => Mount.Phase switch
+        {
+            MountPhase.Mounted => BadgeVariant.Default,
+            MountPhase.Mounting or MountPhase.Unmounting => BadgeVariant.Secondary,
+            MountPhase.Failed => BadgeVariant.Destructive,
+            _ => BadgeVariant.Outline,
+        };
+
+        public string CapacityBadge => Mount.SizeSource switch
+        {
+            MountSizeSource.Manual => "手动容量",
+            MountSizeSource.WebDavQuota => "自动容量",
+            _ => "默认 1 TB",
+        };
+
+        public string CapacityLabel => Format.SizeSourceLabel(Mount.SizeSource) +
+            (Mount.SizeSource == MountSizeSource.Default1T ? "（服务器未返回配额）" : string.Empty);
+
+        public double UsedPercent => Mount.TotalBytes > 0
+            ? Math.Clamp((1.0 - (double)Mount.FreeBytes / Mount.TotalBytes) * 100.0, 0.0, 100.0)
+            : 0.0;
+
+        public string UsedText => Format.Bytes(Mount.TotalBytes >= Mount.FreeBytes ? Mount.TotalBytes - Mount.FreeBytes : 0UL);
+
+        public string SizeSummary
+        {
+            get
+            {
+                if (Mount.Phase == MountPhase.Mounted)
+                    return Format.Bytes(Mount.TotalBytes) + " · " + CapacityBadge;
+                if (Config.SizeBytes is { } manual && manual > 0)
+                    return "手动容量 " + Format.Bytes(manual);
+                return "容量自动获取（获取不到默认 1 TB）";
+            }
+        }
+    }
+
+    const string PageDrives = "drives";
+    const string PageSettings = "settings";
+
+    AppController? _controller;
+    readonly ToastStore _toasts = new();
+    bool _subscribed;
+    string _savedCachePath = string.Empty;
+    bool _savedAutoStart;
+    bool _savedTray = true;
+    long _savedCacheLimitBytes = AppConfig.DefaultCacheLimitBytes;
+
+    // ── 全局 ──
+    [State] bool _dark;
+    [State] string _page = PageDrives;
+    [State] int _revision;
+    [State] IReadOnlyList<DriveVm> _drives = [];
+    [State] int _mountedCount;
+    [State] long _totalCacheBytes;
+    [State] string _logoPath = AppLogo.LogoFilePath;
+    [State] string _configPath = string.Empty;
+    [State] string _defaultCacheRoot = string.Empty;
+    [State] string _cacheRootEffective = string.Empty;
+    [State] string _backendName = string.Empty;
+
+    // ── 首次引导 / 运行环境 ──
+    [State] PrerequisiteInfo? _prereq;
+    [State] bool _showOnboarding;
+    [State] bool _checkingPrereq;
+    [State] bool _installingPrereq;
+    [State] string _installOutput = string.Empty;
+
+    // ── 设置页 ──
+    [State] string _settingsCachePath = string.Empty;
+    [State] string _settingsCacheLimit = "5";
+    [State] string _settingsCacheLimitUnit = "GB";
+    [State] bool _settingsAutoStart;
+    [State] bool _settingsTray = true;
+    [State] bool _savingSettings;
+
+    // ── 添加 / 修改表单 ──
+    [State] bool _formOpen;
+    [State] string _editingId = string.Empty;
+    [State] string _fName = string.Empty;
+    [State] string _fLetter = string.Empty;
+    [State] string _fUrl = string.Empty;
+    [State] string _fUser = string.Empty;
+    [State] string _fPass = string.Empty;
+    [State] string _fSize = string.Empty;
+    [State] string _fSizeUnit = "GB";
+    [State] string _formError = string.Empty;
+    [State] bool _formSaving;
+    [State] IReadOnlyList<string> _letterOptions = [];
+
+    // ── 确认对话框 ──
+    [State] bool _confirmOpen;
+    [State] string _confirmKind = string.Empty;
+    [State] string _confirmDriveId = string.Empty;
+    [State] bool _confirmBusy;
+
+    // ───────────── 生命周期 ─────────────
+
+    protected override void OnMount()
+    {
+        _controller = AppController.Current;
+        if (_controller is null) return;
+        _controller.Changed += HandleControllerChanged;
+        _subscribed = true;
+        if (OperatingSystem.IsMacOS())
+            Dark = false;
+
+        ConfigPath = _controller.ConfigFilePath;
+        DefaultCacheRoot = _controller.DefaultCacheRoot;
+        LoadSettingsFromController();
+        RefreshFromController();
+        _ = RunInitialPrerequisiteCheckAsync();
+    }
+
+    protected override void OnUnmount()
+    {
+        if (_controller is not null && _subscribed)
+            _controller.Changed -= HandleControllerChanged;
+        _subscribed = false;
+    }
+
+    void HandleControllerChanged() => RefreshFromController();
+
+    void RefreshFromController()
+    {
+        var c = _controller;
+        if (c is null) return;
+        var drives = c.GetDrives().Select(d =>
+        {
+            var snap = c.Mounts.GetSnapshot(d.Id);
+            string cacheDir = c.CacheDirectoryFor(d);
+            long cacheBytes = CacheService.GetDriveCacheSize(c.Document, d);
+            return new DriveVm(d, snap, cacheDir, cacheBytes);
+        }).ToList();
+
+        Reactive.Batch(() =>
+        {
+            Drives = drives;
+            MountedCount = drives.Count(d => d.IsMounted);
+            TotalCacheBytes = drives.Sum(d => d.CacheBytes);
+            CacheRootEffective = c.CacheRoot;
+            BackendName = c.BackendName;
+            Revision = Revision + 1;
+        });
+    }
+
+    void LoadSettingsFromController()
+    {
+        var c = _controller;
+        if (c is null) return;
+        var cfg = c.GetConfigSnapshot();
+        var (limitText, limitUnit) = FormatSizeForEdit(cfg.CacheLimitBytes);
+        Reactive.Batch(() =>
+        {
+            SettingsCachePath = cfg.CachePath;
+            SettingsCacheLimit = limitText;
+            SettingsCacheLimitUnit = limitUnit;
+            SettingsAutoStart = cfg.AutoStart;
+            SettingsTray = cfg.TrayEnabled;
+        });
+        _savedCachePath = cfg.CachePath;
+        _savedAutoStart = cfg.AutoStart;
+        _savedTray = cfg.TrayEnabled;
+        _savedCacheLimitBytes = cfg.CacheLimitBytes;
+    }
+
+    // ───────────── 计算属性（Build 中读取，自动追踪 State） ─────────────
+
+    string AppPathsVersion => CloudDock.Core.AppPaths.AppVersion;
+    string PageTitle => Page == PageDrives ? "磁盘管理" : "设置";
+    string PageSubtitle => Page == PageDrives
+        ? "配置多个 WebDAV 磁盘，保存后在列表中手动点击“挂载”即可像本地磁盘一样使用。"
+        : "管理打开文件的缓存目录、开机静默自启动与系统托盘。";
+    ButtonVariant NavDrivesVariant => Page == PageDrives ? ButtonVariant.Secondary : ButtonVariant.Ghost;
+    ButtonVariant NavSettingsVariant => Page == PageSettings ? ButtonVariant.Secondary : ButtonVariant.Ghost;
+    bool AutoStartSupported => _controller?.AutoStartSupported ?? false;
+    bool TraySupported => _controller?.TraySupported ?? false;
+    bool CanBrowseFolders => Platform.Files.IsSupported;
+    bool UsingSoftwareDataDirectory => CloudDock.Core.AppPaths.UsesSoftwareDirectoryFallback;
+    bool IsRestrictedEnvironment => CloudDock.Core.AppPaths.IsShellLaunchLikelyBlocked;
+    string BackendText => BackendName switch
+    {
+        "WinFsp" => "Windows 使用 WinFsp 提供本地盘符挂载，WebDAV 请求与本地缓存由 CloudDock 直接处理。",
+        "davfs2" => "Linux 使用 davfs2 挂载到本地目录，容量仍由 CloudDock 在挂载前向 WebDAV 服务器查询。",
+        "mount_webdav" => "macOS 使用系统自带的 mount_webdav 原生挂载，无需安装额外驱动。",
+        _ => "当前挂载后端：" + BackendName,
+    };
+
+    string EffectiveCacheRootPreview => CloudDock.Core.AppPaths.ResolveCacheRoot(SettingsCachePath);
+    string EffectiveCacheLimitText => TryParseSettingsCacheLimit(out long limitBytes, out _) ? Format.Bytes(limitBytes) : "输入无效";
+    bool SettingsDirty
+    {
+        get
+        {
+            if (SettingsCachePath.Trim() != _savedCachePath ||
+                SettingsAutoStart != _savedAutoStart ||
+                SettingsTray != _savedTray)
+                return true;
+            return !TryParseSettingsCacheLimit(out long limitBytes, out _) || limitBytes != _savedCacheLimitBytes;
+        }
+    }
+
+    /// <summary>Parses the cache size limit form field. Blank restores the default 5 GB.</summary>
+    bool TryParseSettingsCacheLimit(out long bytes, out string error)
+    {
+        bytes = 0;
+        error = string.Empty;
+        string text = SettingsCacheLimit.Trim();
+        if (text.Length == 0)
+        {
+            bytes = AppConfig.DefaultCacheLimitBytes;
+            return true;
+        }
+        string unit = NormalizeSizeUnit(SettingsCacheLimitUnit);
+        string normalized = text.Replace(",", ".");
+        if (!decimal.TryParse(normalized, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal amount) || amount <= 0)
+        {
+            error = $"缓存大小请输入大于 0 的数字（当前单位 {unit}），或留空恢复默认 5 GB。";
+            return false;
+        }
+        decimal total = amount * SizeUnitBytes(unit);
+        if (total > long.MaxValue)
+        {
+            error = "缓存大小过大，超出可表示范围（最大约 8191 PB）。";
+            return false;
+        }
+        long rounded = (long)Math.Round(total, MidpointRounding.AwayFromZero);
+        if (rounded <= 0)
+        {
+            error = "缓存大小过小，请输入大于 0 的有效值。";
+            return false;
+        }
+        bytes = rounded;
+        return true;
+    }
+
+    // 表单
+    bool IsEditing => EditingId.Length > 0;
+    string LetterHint
+    {
+        get
+        {
+            string letter = string.IsNullOrEmpty(FLetter) ? "?" : FLetter;
+            if (OperatingSystem.IsWindows())
+                return $"挂载时使用盘符 {letter}:，必须是当前未被占用的盘符。";
+            return $"macOS / Linux 没有盘符，将用作挂载目录名：{CloudDock.Core.AppPaths.MountsDirectory}/{letter}";
+        }
+    }
+
+    // 确认对话框
+    string ConfirmTitle => ConfirmKind switch
+    {
+        "delete-drive" => $"删除“{DriveNameOf(ConfirmDriveId)}”？",
+        "clear-drive" => $"清空“{DriveNameOf(ConfirmDriveId)}”的缓存？",
+        "clear-all" => "清空全部磁盘缓存？",
+        "exit-app" => "退出 CloudDock？",
+        _ => "确认操作",
+    };
+
+    string ConfirmDescription
+    {
+        get
+        {
+            if (ConfirmKind == "delete-drive")
+                return "将先卸载该盘（如已挂载），再从 config.json 中移除配置并清空本地缓存。此操作不可撤销。";
+            if (ConfirmKind == "clear-drive")
+                return "将删除该盘的本地缓存文件，下次打开文件需要重新下载；挂载中的磁盘需要先卸载。";
+            if (ConfirmKind == "clear-all")
+            {
+                string extra = MountedCount > 0 ? $"当前有 {MountedCount} 个磁盘处于挂载状态，会被跳过。" : string.Empty;
+                return $"将清空全部 {Drives.Count} 个磁盘的本地缓存（当前共约 {Format.Bytes(TotalCacheBytes)}）。{extra}已打开的文件会重新从 WebDAV 下载。";
+            }
+            if (ConfirmKind == "exit-app")
+            {
+                if (MountedCount > 0)
+                    return $"将卸载当前已挂载的 {MountedCount} 个磁盘并停止后台静默运行。已保存的挂载状态会保留：如果开启了开机自启动，下次登录 Windows 时会自动重新挂载它们。";
+                return "将停止后台静默运行并关闭 CloudDock。如果开启了开机自启动，下次登录 Windows 时会自动启动。";
+            }
+            return string.Empty;
+        }
+    }
+
+    /// <summary>Long unbreakable path shown in its own wrapping box inside the confirmation dialog.</summary>
+    string ConfirmDetail
+    {
+        get
+        {
+            if (ConfirmKind == "delete-drive" || ConfirmKind == "clear-drive")
+            {
+                var vm = Drives.FirstOrDefault(d => d.Id == ConfirmDriveId);
+                if (vm is null) return string.Empty;
+                return ConfirmKind == "clear-drive"
+                    ? $"缓存目录：{vm.CacheDir}（当前约 {Format.Bytes(vm.CacheBytes)}）"
+                    : $"缓存目录：{vm.CacheDir}";
+            }
+            return string.Empty;
+        }
+    }
+
+    string ConfirmActionLabel => ConfirmKind switch
+    {
+        "delete-drive" => "删除磁盘",
+        "clear-drive" => "清空缓存",
+        "clear-all" => "清空全部缓存",
+        "exit-app" => "退出程序",
+        _ => "确认",
+    };
+
+    ButtonVariant ConfirmActionVariant => ConfirmKind is "delete-drive" or "exit-app" ? ButtonVariant.Destructive : ButtonVariant.Default;
+
+    string DriveNameOf(string id) => Drives.FirstOrDefault(d => d.Id == id)?.Name ?? "磁盘";
+
+    // ───────────── 导航 / 主题 ─────────────
+
+    void ShowDrivesPage() => Page = PageDrives;
+    void ShowSettingsPage() => Page = PageSettings;
+    void ToggleTheme() => Dark = !Dark;
+
+    // ───────────── 运行环境引导 ─────────────
+
+    void OnRecheckPrerequisite() => _ = RecheckPrerequisiteAsync();
+    void OnInstallPrerequisite() => _ = InstallPrerequisiteAsync();
+    void OnCopyInstallCommand() => _ = CopyInstallCommandAsync();
+    void OnOpenDownloadPage() => _ = OpenDownloadPageAsync();
+
+    async Task RunInitialPrerequisiteCheckAsync()
+    {
+        var c = _controller;
+        if (c is null) return;
+        CheckingPrereq = true;
+        PrerequisiteInfo info;
+        try
+        {
+            info = await Task.Run(() => c.CheckPrerequisite());
+        }
+        catch (Exception ex)
+        {
+            info = new PrerequisiteInfo(PrerequisiteKind.None, "运行环境", false, "检测失败：" + ex.Message, string.Empty, null, false, string.Empty);
+        }
+        CheckingPrereq = false;
+        Prereq = info;
+        if (!info.Installed)
+            ShowOnboarding = true;
+    }
+
+    void EnterAppFromOnboarding() => ShowOnboarding = false;
+    void SkipOnboarding() => ShowOnboarding = false;
+    void OpenOnboarding() => ShowOnboarding = true;
+
+    async Task RecheckPrerequisiteAsync()
+    {
+        var c = _controller;
+        if (c is null || CheckingPrereq || InstallingPrereq) return;
+        CheckingPrereq = true;
+        PrerequisiteInfo info;
+        try { info = await Task.Run(() => c.CheckPrerequisite()); }
+        catch (Exception ex)
+        {
+            CheckingPrereq = false;
+            _toasts.Error("检测失败", ex.Message);
+            return;
+        }
+        CheckingPrereq = false;
+        Prereq = info;
+        if (info.Installed)
+        {
+            ShowOnboarding = false;
+            _toasts.Success("运行环境已就绪", info.Detail);
+        }
+        else
+        {
+            _toasts.Warning("仍未检测到 " + info.Title, "请完成安装后再点击“重新检测”；必要时重启系统。");
+        }
+    }
+
+    async Task InstallPrerequisiteAsync()
+    {
+        var c = _controller;
+        if (c is null || InstallingPrereq) return;
+        InstallingPrereq = true;
+        InstallOutput = string.Empty;
+        try
+        {
+            var (ok, output) = await c.InstallPrerequisiteAsync();
+            InstallOutput = string.IsNullOrWhiteSpace(output) ? (ok ? "安装程序已完成。" : "安装未成功，且没有输出信息。") : output;
+        }
+        catch (Exception ex)
+        {
+            InstallOutput = ex.Message;
+        }
+        InstallingPrereq = false;
+
+        PrerequisiteInfo info;
+        try { info = await Task.Run(() => c.CheckPrerequisite()); }
+        catch (Exception ex)
+        {
+            _toasts.Error("检测失败", ex.Message);
+            return;
+        }
+        Prereq = info;
+        if (info.Installed)
+        {
+            ShowOnboarding = false;
+            _toasts.Success("安装完成，环境已就绪", info.Detail);
+        }
+        else
+        {
+            _toasts.Warning("尚未检测到 " + info.Title, "自动安装可能被取消或需要重启系统，请查看安装输出或手动安装。");
+        }
+    }
+
+    async Task CopyInstallCommandAsync()
+    {
+        string command = Prereq?.InstallCommand ?? string.Empty;
+        if (command.Length == 0) return;
+        try
+        {
+            await Platform.Clipboard.SetTextAsync(command);
+            _toasts.Info("已复制安装命令", command);
+        }
+        catch (Exception ex)
+        {
+            _toasts.Error("复制失败", ex.Message);
+        }
+    }
+
+    async Task OpenDownloadPageAsync()
+    {
+        string? url = Prereq?.DownloadUrl;
+        if (string.IsNullOrEmpty(url)) return;
+        try { await WithSafeShellDirectoryAsync(() => Platform.Launcher.LaunchUriAsync(new Uri(url))); }
+        catch (Exception ex) { _toasts.Error("无法打开发布页", ex.Message); }
+    }
+
+    // ───────────── 磁盘列表操作 ─────────────
+
+    static bool IsRunningAsAdministrator()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return new System.Security.Principal.WindowsPrincipal(identity)
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    void OnToggleMount(string id) => _ = ToggleMountAsync(id);
+
+    async Task ToggleMountAsync(string id)
+    {
+        var c = _controller;
+        if (c is null) return;
+        var snap = c.Mounts.GetSnapshot(id);
+        if (snap.IsBusy) return;
+
+        if (snap.Phase == MountPhase.Mounted)
+        {
+            await c.UnmountDriveAsync(id);
+            _toasts.Info("已卸载", $"“{DriveNameOf(id)}”已卸载。");
+            RefreshFromController();
+            return;
+        }
+
+        var result = await c.MountDriveAsync(id);
+        RefreshFromController();
+        if (result.Phase == MountPhase.Mounted)
+        {
+            string desc = $"“{DriveNameOf(id)}”已挂载到 {result.MountPoint}，容量 {Format.Bytes(result.TotalBytes)}（{Format.SizeSourceLabel(result.SizeSource)}）。";
+            if (IsRunningAsAdministrator())
+            {
+                if (result.BridgedToInteractiveSession)
+                {
+                    desc += " 已同步到当前桌面用户会话，资源管理器“此电脑”中可直接看到该盘符。";
+                    _toasts.Success("挂载成功", desc);
+                }
+                else
+                {
+                    desc += " 注意：当前以管理员身份运行，且盘符未能同步到普通用户会话，普通权限的“此电脑”可能看不到它。请以普通权限启动 CloudDock，或查看日志中的 bridge 失败原因。";
+                    _toasts.Warning("挂载成功（管理员模式，未同步盘符）", desc);
+                }
+            }
+            else
+            {
+                _toasts.Success("挂载成功", desc);
+            }
+        }
+        else
+        {
+            _toasts.Error("挂载失败", result.Error ?? "未知错误，请查看日志文件。");
+        }
+    }
+
+    void OnEditDrive(DriveVm vm) => OpenEditForm(vm);
+
+    void OnOpenMountPoint(DriveVm vm) => _ = OpenMountPointAsync(vm);
+
+    async Task OpenMountPointAsync(DriveVm vm)
+    {
+        if (!vm.IsMounted) return;
+        try
+        {
+            string path = vm.Mount.MountPoint ?? string.Empty;
+            if (OperatingSystem.IsWindows())
+                path = path.TrimEnd('\\') + "\\";
+            await RevealSafelyAsync(path);
+        }
+        catch (Exception ex)
+        {
+            _toasts.Error("无法打开挂载位置", ex.Message);
+        }
+    }
+
+    void OnRequestDeleteDrive(string id)
+    {
+        ConfirmKind = "delete-drive";
+        ConfirmDriveId = id;
+        ConfirmOpen = true;
+    }
+
+    void OnRequestClearDrive(string id)
+    {
+        var vm = Drives.FirstOrDefault(d => d.Id == id);
+        if (vm is not null && (vm.IsMounted || vm.IsBusy))
+        {
+            _toasts.Warning("请先卸载", "挂载中的磁盘需要先卸载后才能清空缓存。");
+            return;
+        }
+        ConfirmKind = "clear-drive";
+        ConfirmDriveId = id;
+        ConfirmOpen = true;
+    }
+
+    void RequestClearAll()
+    {
+        if (Drives.Count == 0) return;
+        ConfirmKind = "clear-all";
+        ConfirmDriveId = string.Empty;
+        ConfirmOpen = true;
+    }
+
+    void RequestExitApp()
+    {
+        ConfirmKind = "exit-app";
+        ConfirmDriveId = string.Empty;
+        ConfirmOpen = true;
+    }
+
+    void OnConfirmOpenChanged(bool open)
+    {
+        if (!open && ConfirmBusy) return; // 处理中不允许关闭
+        ConfirmOpen = open;
+    }
+
+    void OnConfirmClicked(PointerEvent e) => _ = ConfirmActionAsync();
+
+    async Task ConfirmActionAsync()
+    {
+        var c = _controller;
+        if (c is null || ConfirmBusy) return;
+        ConfirmBusy = true;
+        string kind = ConfirmKind;
+        string id = ConfirmDriveId;
+        if (kind == "exit-app")
+        {
+            // Unmounts every drive and stops the background process (persisted mount flags stay intact).
+            ConfirmBusy = false;
+            ConfirmOpen = false;
+            c.ExitApplication();
+            return;
+        }
+        OperationResult result;
+        try
+        {
+            if (kind == "delete-drive")
+                result = await c.DeleteDriveAsync(id);
+            else if (kind == "clear-drive")
+                result = await Task.Run(() => c.ClearDriveCache(id));
+            else if (kind == "clear-all")
+                result = await Task.Run(() => c.ClearAllCaches());
+            else
+                result = new OperationResult(false, "未知操作。");
+        }
+        catch (Exception ex)
+        {
+            result = new OperationResult(false, ex.Message);
+        }
+        ConfirmBusy = false;
+        ConfirmOpen = false;
+        RefreshFromController();
+
+        if (result.Success)
+        {
+            string title = kind switch
+            {
+                "delete-drive" => "磁盘已删除",
+                "clear-drive" => "缓存已清空",
+                _ => "缓存已清空",
+            };
+            _toasts.Success(title, result.Message);
+        }
+        else
+        {
+            string title = kind switch
+            {
+                "delete-drive" => "删除失败",
+                "clear-drive" => "无法清空缓存",
+                _ => "无法清空缓存",
+            };
+            _toasts.Error(title, result.Message);
+        }
+    }
+
+    // ───────────── 添加 / 修改表单 ─────────────
+
+    void OnFormOpenChanged(bool open)
+    {
+        if (!open && FormSaving) return;
+        FormOpen = open;
+    }
+
+    void OpenAddForm()
+    {
+        if (_controller is null) return;
+        EditingId = string.Empty;
+        FName = string.Empty;
+        FUrl = string.Empty;
+        FUser = string.Empty;
+        FPass = string.Empty;
+        FSize = string.Empty;
+        FSizeUnit = "GB";
+        FormError = string.Empty;
+        var options = BuildLetterOptions(null);
+        LetterOptions = options;
+        FLetter = options.Count > 0 ? options[0] : string.Empty;
+        if (options.Count == 0)
+            FormError = "当前没有可用的盘符，请先释放一个盘符或删除不再使用的磁盘。";
+        FormOpen = true;
+    }
+
+    void OpenEditForm(DriveVm vm)
+    {
+        if (_controller is null) return;
+        if (vm.IsMounted || vm.IsBusy)
+        {
+            _toasts.Warning("请先卸载", "挂载中的磁盘需要先卸载后才能修改。");
+            return;
+        }
+        EditingId = vm.Config.Id;
+        FName = vm.Config.Name;
+        FUrl = vm.Config.Url;
+        FUser = vm.Config.Username;
+        FPass = vm.Config.Password;
+        if (vm.Config.SizeBytes is { } bytes && bytes > 0)
+        {
+            var (sizeText, sizeUnit) = FormatSizeForEdit(bytes);
+            FSize = sizeText;
+            FSizeUnit = sizeUnit;
+        }
+        else
+        {
+            FSize = string.Empty;
+            FSizeUnit = "GB";
+        }
+        var options = BuildLetterOptions(vm.Config.Letter);
+        LetterOptions = options;
+        FLetter = options.Contains(vm.Config.Letter) ? vm.Config.Letter : options.FirstOrDefault() ?? string.Empty;
+        FormError = string.Empty;
+        FormOpen = true;
+    }
+
+    IReadOnlyList<string> BuildLetterOptions(string? includeLetter)
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                foreach (var d in DriveInfo.GetDrives())
+                {
+                    if (d.Name.Length > 0 && char.IsLetter(d.Name[0]))
+                        used.Add(char.ToUpperInvariant(d.Name[0]).ToString());
+                }
+            }
+            catch
+            {
+                // DriveInfo can fail transiently; configured letters are still excluded below.
+            }
+        }
+        if (_controller is not null)
+        {
+            foreach (var d in _controller.GetDrives())
+            {
+                if (!string.Equals(d.Id, EditingId, StringComparison.Ordinal))
+                    used.Add(d.Letter);
+            }
+        }
+
+        var list = new List<string>();
+        if (!string.IsNullOrEmpty(includeLetter))
+        {
+            string keep = includeLetter.ToUpperInvariant();
+            if (!used.Contains(keep))
+            {
+                list.Add(keep);
+                used.Add(keep);
+            }
+        }
+        for (char c = 'Z'; c >= 'A'; c--)
+        {
+            string s = c.ToString();
+            if (used.Contains(s)) continue;
+            if (OperatingSystem.IsWindows() && (c == 'A' || c == 'B')) continue; // 保留给软驱
+            list.Add(s);
+        }
+        return list;
+    }
+
+    string LetterOptionLabel(string option) => OperatingSystem.IsWindows() ? option + ":" : option;
+
+    // Capacity units supported by the drive form. 1 KB is not used; sizes are binary (1024-based).
+    static readonly (string Unit, decimal Bytes)[] SizeUnits =
+    [
+        ("GB", 1073741824m),
+        ("TB", 1099511627776m),
+        ("PB", 1125899906842624m),
+    ];
+
+    static decimal SizeUnitBytes(string unit) => unit switch
+    {
+        "TB" => 1099511627776m,
+        "PB" => 1125899906842624m,
+        _ => 1073741824m,
+    };
+
+    static string NormalizeSizeUnit(string? unit) => unit is "TB" or "PB" or "GB" ? unit : "GB";
+
+    (string Text, string Unit) FormatSizeForEdit(long bytes)
+    {
+        // Prefer the largest unit that represents the stored byte value exactly (up to 3 decimals).
+        for (int i = SizeUnits.Length - 1; i >= 0; i--)
+        {
+            decimal value = bytes / SizeUnits[i].Bytes;
+            if (value >= 1m && decimal.Round(value, 3) == value)
+                return (value.ToString("0.###", CultureInfo.InvariantCulture), SizeUnits[i].Unit);
+        }
+        decimal gb = bytes / 1073741824m;
+        return (gb.ToString("0.###", CultureInfo.InvariantCulture), "GB");
+    }
+
+    void OnFNameChanged(string? value)
+    {
+        FName = value ?? string.Empty;
+        if (FormError.Length > 0) FormError = string.Empty;
+    }
+    void OnFUrlChanged(string? value)
+    {
+        FUrl = value ?? string.Empty;
+        if (FormError.Length > 0) FormError = string.Empty;
+    }
+    void OnFUserChanged(string? value)
+    {
+        FUser = value ?? string.Empty;
+        if (FormError.Length > 0) FormError = string.Empty;
+    }
+    void OnFPassChanged(string? value)
+    {
+        FPass = value ?? string.Empty;
+        if (FormError.Length > 0) FormError = string.Empty;
+    }
+    void OnFSizeChanged(string? value)
+    {
+        FSize = value ?? string.Empty;
+        if (FormError.Length > 0) FormError = string.Empty;
+    }
+    void OnFSizeUnitChanged(string? value)
+    {
+        FSizeUnit = NormalizeSizeUnit(value);
+        if (FormError.Length > 0) FormError = string.Empty;
+    }
+    void OnFLetterChanged(string? value)
+    {
+        FLetter = value ?? string.Empty;
+        if (FormError.Length > 0) FormError = string.Empty;
+    }
+    void OnSaveForm() => _ = SaveFormAsync();
+
+    async Task SaveFormAsync()
+    {
+        var c = _controller;
+        if (c is null || FormSaving) return;
+
+        string name = FName.Trim();
+        string url = FUrl.Trim();
+        string letter = FLetter.Trim().ToUpperInvariant();
+        string sizeText = FSize.Trim();
+
+        if (name.Length == 0) { FormError = "请填写盘名称。"; return; }
+        if (letter.Length == 0) { FormError = "请选择盘符。"; return; }
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            FormError = "WebDAV 地址必须是有效的 http:// 或 https:// 地址。";
+            return;
+        }
+
+        long? sizeBytes = null;
+        if (sizeText.Length > 0)
+        {
+            string sizeUnit = NormalizeSizeUnit(FSizeUnit);
+            string normalized = sizeText.Replace(",", ".");
+            if (!decimal.TryParse(normalized, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal amount) || amount <= 0)
+            {
+                FormError = $"容量请输入大于 0 的数字（当前单位 {sizeUnit}）；留空表示挂载时自动获取，获取不到则默认 1 TB。";
+                return;
+            }
+            decimal totalBytes = amount * SizeUnitBytes(sizeUnit);
+            if (totalBytes > long.MaxValue)
+            {
+                FormError = "容量过大，超出可表示范围（最大约 8191 PB）。";
+                return;
+            }
+            sizeBytes = (long)Math.Round(totalBytes, MidpointRounding.AwayFromZero);
+            if (sizeBytes <= 0)
+            {
+                FormError = "容量过小，请输入大于 0 的有效值。";
+                return;
+            }
+        }
+
+        FormSaving = true;
+        FormError = string.Empty;
+        bool isNew = EditingId.Length == 0;
+        var config = new WebDavDriveConfig
+        {
+            Id = isNew ? Guid.NewGuid().ToString("N") : EditingId,
+            Name = name,
+            Letter = letter,
+            Url = url,
+            Username = FUser.Trim(),
+            Password = FPass,
+            SizeBytes = sizeBytes,
+        };
+
+        OperationResult result;
+        try
+        {
+            result = await Task.Run(() => c.SaveDrive(config, isNew));
+        }
+        catch (Exception ex)
+        {
+            result = new OperationResult(false, ex.Message);
+        }
+        FormSaving = false;
+
+        if (!result.Success)
+        {
+            FormError = result.Message;
+            return;
+        }
+
+        FormOpen = false;
+        RefreshFromController();
+        _toasts.Success(isNew ? "已添加 WebDAV 磁盘" : "已更新 WebDAV 磁盘", result.Message);
+    }
+
+    // ───────────── 设置页事件 ─────────────
+
+    void OnSettingsCachePathChanged(string? value) => SettingsCachePath = value ?? string.Empty;
+    void OnSettingsCacheLimitChanged(string? value) => SettingsCacheLimit = value ?? string.Empty;
+    void OnSettingsCacheLimitUnitChanged(string? value) => SettingsCacheLimitUnit = NormalizeSizeUnit(value);
+    void OnSettingsAutoStartChanged(bool value) => SettingsAutoStart = value;
+    void OnSettingsTrayChanged(bool value) => SettingsTray = value;
+    void ResetCachePathToDefault() => SettingsCachePath = string.Empty;
+    void OnBrowseCacheFolder() => _ = BrowseCacheFolderAsync();
+    void OnSaveSettings() => _ = SaveSettingsAsync();
+    void OnOpenConfigLocation() => _ = OpenConfigLocationAsync();
+    void OnOpenCacheLocation() => _ = OpenCacheLocationAsync();
+
+    void ReloadSettings()
+    {
+        LoadSettingsFromController();
+        RefreshFromController();
+    }
+
+    async Task BrowseCacheFolderAsync()
+    {
+        try
+        {
+            var result = await Platform.Files.PickFolderAsync(new FilePickerOptions { Title = "选择缓存根目录" });
+            if (result.IsOk && result.Value is not null)
+                SettingsCachePath = result.Value.Path;
+            else if (result.Status == PickerStatus.Unsupported)
+                _toasts.Warning("无法选择文件夹", "当前平台不支持文件夹选择，请直接输入绝对路径。");
+            else if (result.Status == PickerStatus.Failed)
+                _toasts.Error("无法选择文件夹", result.Error?.Message ?? "未知错误");
+        }
+        catch (Exception ex)
+        {
+            _toasts.Error("无法选择文件夹", ex.Message);
+        }
+    }
+
+    async Task SaveSettingsAsync()
+    {
+        var c = _controller;
+        if (c is null || SavingSettings) return;
+        if (!TryParseSettingsCacheLimit(out long cacheLimitBytes, out string limitError))
+        {
+            _toasts.Error("无法保存设置", limitError);
+            return;
+        }
+        SavingSettings = true;
+        OperationResult result;
+        try
+        {
+            result = await c.SaveSettingsAsync(SettingsCachePath, SettingsAutoStart, SettingsTray, cacheLimitBytes);
+        }
+        catch (Exception ex)
+        {
+            result = new OperationResult(false, ex.Message);
+        }
+        SavingSettings = false;
+
+        if (result.Success)
+        {
+            LoadSettingsFromController();
+            RefreshFromController();
+            _toasts.Success("设置已保存", result.Message);
+        }
+        else
+        {
+            _toasts.Error("无法保存设置", result.Message);
+        }
+    }
+
+    async Task OpenConfigLocationAsync()
+    {
+        var c = _controller;
+        if (c is null) return;
+        try { await RevealSafelyAsync(c.ConfigFilePath); }
+        catch (Exception ex) { _toasts.Error("无法打开配置位置", ex.Message); }
+    }
+
+    async Task OpenCacheLocationAsync()
+    {
+        var c = _controller;
+        if (c is null) return;
+        try
+        {
+            string dir = c.CacheRoot;
+            Directory.CreateDirectory(dir);
+            await RevealSafelyAsync(dir);
+        }
+        catch (Exception ex)
+        {
+            _toasts.Error("无法打开缓存目录", ex.Message);
+        }
+    }
+
+    // ───────────── 调用系统 Shell 打开窗口 / 链接 ─────────────
+
+    /// <summary>
+    /// Opens the folder in the system file manager. In a restricted session where user AppData is
+    /// blocked (and explorer.exe exits with 0xC0000142), fall back to copying the path instead of
+    /// spawning a failing explorer process.
+    /// </summary>
+    async Task RevealSafelyAsync(string path)
+    {
+        if (CloudDock.Core.AppPaths.IsShellLaunchLikelyBlocked)
+        {
+            string message = "当前运行环境限制了系统文件管理器，路径已复制到剪贴板：" + path;
+            try
+            {
+                await Platform.Clipboard.SetTextAsync(path);
+                _toasts.Info("已复制路径", message);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Clipboard fallback failed: " + ex.Message);
+                _toasts.Warning("无法打开文件管理器", "请手动前往：" + path);
+            }
+            return;
+        }
+        await WithSafeShellDirectoryAsync(() => Platform.Launcher.RevealAsync(path));
+    }
+
+    /// <summary>
+    /// ShellExecute ("explorer.exe" / 默认浏览器) inherits the caller's current directory. When
+    /// CloudDock runs from its own output directory, explorer.exe starts with that directory as its
+    /// working directory and can fail to initialise with 0xC0000142 (DLL search picks up app files).
+    /// Temporarily switch to a neutral system directory while the shell call runs, then restore it.
+    /// </summary>
+    async Task WithSafeShellDirectoryAsync(Func<Task> launch)
+    {
+        string original = Environment.CurrentDirectory;
+        bool switched = false;
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                string safe = SafeShellWorkingDirectory();
+                if (!string.Equals(original, safe, StringComparison.OrdinalIgnoreCase))
+                {
+                    Environment.CurrentDirectory = safe;
+                    switched = true;
+                }
+            }
+            catch
+            {
+                // Keep the original working directory if it cannot be changed.
+            }
+        }
+        try
+        {
+            await launch();
+        }
+        finally
+        {
+            if (switched)
+            {
+                try { Environment.CurrentDirectory = original; } catch { }
+            }
+        }
+    }
+
+    string SafeShellWorkingDirectory()
+    {
+        string? windir = Environment.GetEnvironmentVariable("SystemRoot");
+        if (string.IsNullOrWhiteSpace(windir))
+            windir = Environment.GetEnvironmentVariable("windir");
+        if (!string.IsNullOrWhiteSpace(windir) && Directory.Exists(windir))
+            return windir;
+
+        string temp = Path.GetTempPath();
+        if (!string.IsNullOrWhiteSpace(temp) && Directory.Exists(temp))
+            return temp;
+
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(profile) && Directory.Exists(profile))
+            return profile;
+
+        return AppContext.BaseDirectory;
+    }
+}

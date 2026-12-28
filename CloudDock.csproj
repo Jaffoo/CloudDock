@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CloudDock: WebDAV 本地磁盘 — 纯 C# AwAUI 0.3 (Shadcn + Tailwind v4 + Lucide) -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>CloudDock</RootNamespace>
+    <AssemblyName>CloudDock</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- 应用图标（exe / 任务栏 / 窗口默认图标） -->
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- 禁用 AwAUI.Controls 内建标签命名空间，避免 <Button>/<Select>/<Tabs> 与 Shadcn 歧义 -->
+    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AwAUI.Desktop.App" Version="0.3.27" />
+    <PackageReference Include="AwAUI.Markup" Version="0.3.27" />
+    <PackageReference Include="AwAUI.Shadcn" Version="0.3.27" />
+    <PackageReference Include="AwAUI.Tailwind" Version="0.3.27" />
+    <PackageReference Include="AwAUI.Icons.Lucide" Version="0.3.27" />
+    <!-- WinFsp user-mode file system binding (Windows). Native WinFsp driver is detected/installed at runtime. -->
+    <PackageReference Include="WinFsp.Native" Version="0.1.1" />
+    <!-- 只在 Debug 引用：Release 构建与发布输出里没有 DevTools 程序集 -->
+    <PackageReference Include="AwAUI.DevTools" Version="0.3.27" Condition="'$(Configuration)' == 'Debug'" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AwAUITailwindStylesheet Include="Styles/app.css" />
+    <!-- 品牌图标：多分辨率 Windows 图标（窗口/托盘/exe）与界面品牌图，嵌入程序集并同时复制到输出目录作回退 -->
+    <EmbeddedResource Include="Assets\app.ico" LogicalName="CloudDock.Assets.app.ico" />
+    <EmbeddedResource Include="Assets\logo.png" LogicalName="CloudDock.Assets.logo.png" />
+    <Content Include="Assets\app.ico" CopyToOutputDirectory="PreserveNewest" Link="Assets\app.ico" />
+    <Content Include="Assets\logo.png" CopyToOutputDirectory="PreserveNewest" Link="Assets\logo.png" />
+  </ItemGroup>
+</Project>
